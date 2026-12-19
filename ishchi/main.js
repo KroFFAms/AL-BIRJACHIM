@@ -11,6 +11,7 @@ const fs = require('fs');
 const BASE = 'https://kroffams.github.io/AL-BIRJACHIM/';
 const PLAT = {
   xarid: { nom: 'xarid.uzex.uz', start: 'https://xarid.uzex.uz/provider/shop/rival-lots/0', host: /(^|\.)xarid\.uzex\.uz$/, ichi: /\/provider\//, js: 'yigish.js', st: '__BIRJA' },
+  didox: { nom: 'didox.uz', start: 'https://didox.uz/documents/new?tab=all&page=1&limit=50', host: /^didox\.uz$/, ichi: /\/documents/, js: 'didox.js', st: '__DIDOX' },
   koop: { nom: 'cooperation.uz', start: 'https://cabinet.cooperation.uz/corporate/provider/e-shop/requests', host: /^cabinet\.cooperation\.uz$/, ichi: /e-shop\/requests/, js: 'koop.js', st: '__KOOP' },
 };
 // Brauzer sifatida ko'rinish (ba'zi saytlar "Electron" ni tanimaydi)
@@ -75,6 +76,27 @@ function ichkaridami(f, w) {
 // MChJ uchun «Организация» nomi bo'yicha, YaTT uchun egasining F.I.Sh. bo'yicha. Ikki xil kalit teng mos kelsa — tanlanmaydi.
 async function __kalitTanla(nom, inn) {
   const sl = (ms) => new Promise((r) => setTimeout(r, ms)); const vis = (e) => e && e.offsetParent !== null;
+  // Didox kirish sahifasi: kalit ro'yxati boshqacha ko'rinishda (certs-trigger)
+  const dinn = String(inn || '').replace(/\D/g, '');
+  const cert = [...document.querySelectorAll('[class*=certs-trigger]')].find(vis);
+  if (cert) {
+    if (!dinn) return 'INN_YOQ (didox uchun INN kerak)';
+    cert.click(); await sl(2000);
+    let el = null;
+    for (let i = 0; i < 20 && !el; i++) {
+      el = [...document.querySelectorAll('li,div,button,a,[class*=option],[class*=item],[class*=cert]')]
+        .filter((e) => vis(e) && e.children.length <= 4 && e.textContent.replace(/\s/g, '').includes(dinn) && e.textContent.length < 400)
+        .sort((a, b) => a.textContent.length - b.textContent.length)[0];
+      if (!el) await sl(1000);
+    }
+    if (!el) return 'INN_MOS_YOQ: ' + dinn + ' — didox kalitlari ro\'yxatida topilmadi';
+    const nat = el.textContent.replace(/\s+/g, ' ').trim().slice(0, 70);
+    el.click(); await sl(1500);
+    let b = null;
+    for (let i = 0; i < 10 && !b; i++) { b = [...document.querySelectorAll('button,a')].find((x) => vis(x) && !x.disabled && /^(Кириш|Kirish|Войти|Вход|Login)$/i.test(x.textContent.trim())); if (!b) await sl(500); }
+    if (!b) return 'TUGMA_YOQ';
+    b.click(); return 'OK: ' + nat + ' (didox, INN ' + dinn + ')';
+  }
   let ns = null; for (let i = 0; i < 40 && !ns; i++) { ns = [...document.querySelectorAll('nz-select')].find((n) => vis(n) && /ключ|kalit|key/i.test(n.textContent)); if (!ns) await sl(500); }
   if (!ns) return 'SELECT_YOQ';
   const sel = ns.querySelector('.ant-select-selector') || ns; sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); sel.click();
@@ -146,7 +168,7 @@ async function __rolTanla(inn) {
   if (b) { b.click(); await sl(800); }
   return 'OK: ' + nat;
 }
-function kirishSahifasimi(w) { try { return /id\.uzex\.uz/.test(new URL(w.webContents.getURL()).host); } catch (_) { return false; } }
+function kirishSahifasimi(w) { try { const u = new URL(w.webContents.getURL()); return /id\.uzex\.uz/.test(u.host) || /login|auth|signin/i.test(u.pathname); } catch (_) { return false; } }
 async function avtoKirish(f, w) {
   // Kalitni robot o'zi tanlaydi (sozlamada avtoKirish:false qilinsa — o'chadi: xodim kalitni tanlaydi, parolni robot yozadi).
   if (cfg.avtoKirish === false || !eimzoParol(f) || !kirishSahifasimi(w)) return 'yoq';
@@ -251,6 +273,7 @@ async function yigish(id) {
     if (!S || S.holat === 'ISHLAYAPTI') throw new Error('12 daqiqada tugamadi — o\'tkazib yuborildi');
     if (S.holat === 'KIRISH_KERAK') { yangila(f, { holat: 'kirish kerak' }); log((f.nom || f.id) + ': kirish kerak'); return; }
     if (S.holat === 'XATO') throw new Error(S.xato || 'noma\'lum xato');
+    if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) { try { await didoxXabar(f, S.hujjatlar); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); } }
     const n = S.edokon_soni ?? S.soni ?? (S.natija && S.natija.edokon) ?? '';
     yangila(f, { holat: 'tayyor', oxirgi: new Date().toISOString(), xato: '', bosqich: '' });
     log((f.nom || f.id) + ': yig\'ildi' + (n !== '' ? ' (' + n + ' ta lot)' : ''));
@@ -258,6 +281,25 @@ async function yigish(id) {
     yangila(f, { holat: 'xato', xato: String(e && e.message || e).slice(0, 200), bosqich: '' });
     log((f.nom || f.id) + ': XATO — ' + (e && e.message || e));
   }
+}
+// Didox: yangi kiruvchi hujjatlar haqida Telegram xabari. Har hujjat bir marta aytiladi; birinchi yig'ishda faqat ro'yxat saqlanadi.
+async function didoxXabar(f, hujjatlar) {
+  cfg.didox = cfg.didox || {};
+  const birinchi = !cfg.didox[f.id];
+  const korilgan = new Set(cfg.didox[f.id] || []);
+  const kalit = (h) => (h.tur || '') + '|' + (h.raqam || '') + '|' + (h.kim || '');
+  const kir = hujjatlar.filter((h) => h && h.kiruvchi);
+  const yangi = kir.filter((h) => !korilgan.has(kalit(h)));
+  for (const h of kir) korilgan.add(kalit(h));
+  cfg.didox[f.id] = [...korilgan].slice(-800); saqla();
+  if (birinchi) { log((f.nom || f.id) + ': Didox — ' + kir.length + ' ta kiruvchi hujjat ro\'yxatga olindi (birinchi marta, xabar yuborilmadi)'); return; }
+  if (!yangi.length) { log((f.nom || f.id) + ': Didox — yangi hujjat yo\'q'); return; }
+  log((f.nom || f.id) + ': Didox — ' + yangi.length + ' ta YANGI kiruvchi hujjat');
+  const q = yangi.slice(0, 25).map((h) => '• ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
+  const matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
+  if (!cfg.ses) { log('Didox xabari yuborilmadi: dastur AL-BIRJACHIM akkauntiga ulanmagan («🔗 Ulash»)'); return; }
+  try { await api('?robot_xabar=1', { method: 'POST', body: { matn } }); log('📨 Didox xabari Telegram\'ga yuborildi'); }
+  catch (e) { log('Didox xabari yuborilmadi: ' + (e && e.message || e)); }
 }
 async function hammasi() {
   if (ishlayapti) return;
