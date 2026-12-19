@@ -44,11 +44,16 @@
     <div class="row"><span>⚠️ Dastur hali <b>AL-BIRJACHIM akkauntingizga</b> ulanmagan — yig'ilgan lotlar firmalaringizga bog'lanishi uchun bir marta ulang.</span><span style="flex:1"></span><button id="bBot">🤖 Bot</button><button class="ac" id="bSayt">🔗 Ulash</button></div>
   </div>
 
-  <div class="pn">
+  <div class="row" style="gap:8px;margin-bottom:10px">
+    <button class="ac" id="tBirja">🏛 Birja</button>
+    <button id="tDidox">📥 Didox</button>
+  </div>
+
+  <div class="pn" id="pFr">
     <div class="row" style="margin-bottom:6px"><h3 style="margin:0">🏢 Firmalar</h3><span style="flex:1"></span>
-      <button class="ac" data-q="xarid">➕ Firma qo'shish (xarid.uzex.uz)</button>
-      <button data-q="didox">➕ didox.uz</button>
-      <button data-q="koop">➕ cooperation.uz</button>
+      <button class="ac" id="bQx" data-q="xarid">➕ Firma qo'shish (xarid.uzex.uz)</button>
+      <button id="bQd" data-q="didox">➕ didox.uz</button>
+      <button id="bQk" data-q="koop">➕ cooperation.uz</button>
     </div>
     <div class="mu" style="margin-bottom:8px">Har bir firma <b>bir marta</b> ulanadi: ochilgan oynada kalitni tanlab, E-IMZO parolini kiritasiz. Keyin dastur shu firmaning kabinetidan lotlarni o'zi yig'adi. Sessiya tugasa — «Kirish» ni yana bosasiz.</div>
     <div id="fl"></div>
@@ -76,7 +81,12 @@
     </div>
   </div>
 
-  <div class="pn">
+  <div class="pn" id="pDx" hidden>
+    <div class="row" style="margin-bottom:6px"><h3 style="margin:0">📥 Didox</h3><span style="flex:1"></span><button id="bBot2">🤖 Bot</button></div>
+    <div class="mu">Robot har yig'ishda didox.uz kabinetiga o'zi kiradi (kalitni INN bo'yicha topib, E-IMZO parolini o'zi yozadi) va kiruvchi hujjatlarni o'qiydi — hisob-faktura, ishonchnoma, ТТЮ, akt, hammasi. Yangi hujjat chiqsa, botga xabar yuboradi: turi, kimdan, summasi, raqami.<br>Botdan buyruq berish: <b>/holat</b>, <b>/didox</b>, <b>/yigish</b>, <b>/aktiv</b>, <b>/toxta</b>. Birinchi yig'ishda mavjud hujjatlar ro'yxatga olinadi, xabar keyingilaridan boshlanadi.</div>
+  </div>
+
+  <div class="pn" id="pAv">
     <h3>⚙️ Avtomatik yig'ish</h3>
     <div class="row">
       <label><input type="checkbox" id="cAvto"> Avtomatik yig'ish</label>
@@ -116,7 +126,8 @@ function chiz() {
   $('bAkS').hidden = !H.akIsh;
   $('akOx').textContent = H.akOxirgi ? 'Oxirgi: ' + H.akOxirgi : '';
   $('kel').textContent = H.avto && H.keyingi ? 'Keyingi: ' + new Date(H.keyingi).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
-  $('fl').innerHTML = H.firmalar.length ? H.firmalar.map((f) =>
+  const FR = H.firmalar.filter((f) => (TAB === 'didox') === (f.platforma === 'didox'));
+  $('fl').innerHTML = FR.length ? FR.map((f) =>
     '<div class="f"><input type="checkbox" title="Avtomatik yig\'ishga qo\'shilsin" data-oc="' + f.id + '"' + (f.ochiq === false ? '' : ' checked') + '>' +
     '<div><div class="nm">' + esc(f.nom || 'Yangi firma (kirilmoqda…)') + '</div>' +
     '<div class="mu">' + PN[f.platforma] + ' · ' + tag(f.holat) + (f.bosqich ? ' · ' + esc(f.bosqich) : '') + (f.akHolat ? ' · ♻️ ' + esc(f.akHolat) : '') + ' · oxirgi: ' + vaqt(f.oxirgi) + (f.xato ? '<br><span style="color:#ffb0a8">' + esc(f.xato) + '</span>' : '') + '</div></div>' +
@@ -176,6 +187,19 @@ function eimzoSora(id) {
 document.addEventListener('change', (e) => { const c = e.target; if (c.dataset && c.dataset.oc) ishchi.ochiq(c.dataset.oc, c.checked); });
 $('bHammasi').onclick = () => ishchi.hammasi();
 $('bYng').onclick = async () => { $('bYng').disabled = true; $('bYng').textContent = '⏳ Tekshirilmoqda…'; const r = await ishchi.yangila(); if (r && r.xato) alert(r.xato); setTimeout(() => { $('bYng').disabled = false; $('bYng').textContent = '⬆️ Yangilash' + (H && H.versiya ? ' (' + H.versiya + ')' : ''); }, 8000); };
+let TAB = 'birja';
+function tabQoy(t) {
+  TAB = t;
+  $('tBirja').className = t === 'birja' ? 'ac' : '';
+  $('tDidox').className = t === 'didox' ? 'ac' : '';
+  for (const [id, k] of [['pTk', 'birja'], ['pAk', 'birja'], ['pAv', 'birja'], ['pDx', 'didox']]) if ($(id)) $(id).hidden = t !== k;
+  for (const [id, k] of [['bQx', 'birja'], ['bQk', 'birja'], ['bQd', 'didox']]) if ($(id)) $(id).hidden = t !== k;
+  if (H) chiz();
+}
+$('tBirja').onclick = () => tabQoy('birja');
+$('tDidox').onclick = () => tabQoy('didox');
+$('bBot2').onclick = () => botSora();
+tabQoy('birja');
 $('bSayt').onclick = () => ishchi.sayt();
 $('bBot').onclick = () => botSora();
 function botSora() {
