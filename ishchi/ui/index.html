@@ -41,7 +41,7 @@
 </header>
 <main>
   <div class="pn warn" id="pSayt" hidden>
-    <div class="row"><span>⚠️ Dastur hali <b>AL-BIRJACHIM akkauntingizga</b> ulanmagan — yig'ilgan lotlar firmalaringizga bog'lanishi uchun bir marta ulang.</span><span style="flex:1"></span><button class="ac" id="bSayt">🔗 Ulash</button></div>
+    <div class="row"><span>⚠️ Dastur hali <b>AL-BIRJACHIM akkauntingizga</b> ulanmagan — yig'ilgan lotlar firmalaringizga bog'lanishi uchun bir marta ulang.</span><span style="flex:1"></span><button id="bBot">🤖 Bot</button><button class="ac" id="bSayt">🔗 Ulash</button></div>
   </div>
 
   <div class="pn">
@@ -110,6 +110,7 @@ function chiz() {
   if (document.activeElement !== $('nAk')) $('nAk').value = H.akKun || 10;
   $('cMass').checked = !!H.akMass;
   if (!$('bYng').disabled) $('bYng').textContent = '⬆️ Yangilash' + (H.versiya ? ' (' + H.versiya + ')' : '');
+  $('bBot').textContent = '🤖 Bot' + (H.bot ? (H.botChat ? ' ✓' : ' …') : '');
   $('bEp').textContent = '🔑 E-IMZO paroli — hamma firmalar uchun' + ((H.eimzo || []).includes('*') ? ' ✓' : '');
   $('bAk').disabled = !!H.akIsh; $('bAk').textContent = H.akIsh ? '⏳ Aktiv qilinmoqda…' : '▶ Hozir aktiv qilish';
   $('bAkS').hidden = !H.akIsh;
@@ -176,6 +177,26 @@ document.addEventListener('change', (e) => { const c = e.target; if (c.dataset &
 $('bHammasi').onclick = () => ishchi.hammasi();
 $('bYng').onclick = async () => { $('bYng').disabled = true; $('bYng').textContent = '⏳ Tekshirilmoqda…'; const r = await ishchi.yangila(); if (r && r.xato) alert(r.xato); setTimeout(() => { $('bYng').disabled = false; $('bYng').textContent = '⬆️ Yangilash' + (H && H.versiya ? ' (' + H.versiya + ')' : ''); }, 8000); };
 $('bSayt').onclick = () => ishchi.sayt();
+$('bBot').onclick = () => botSora();
+function botSora() {
+  const bor = H && H.bot; const ulandi = H && H.botChat;
+  document.getElementById('ePd')?.remove();
+  const d = document.createElement('div'); d.id = 'ePd';
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:99';
+  d.innerHTML = '<div class="pn" style="width:460px;margin:0"><h3 style="margin:0 0 8px">🤖 Didox boti</h3>' +
+    '<div class="mu" style="margin-bottom:10px">Telegram\'da <b>@BotFather</b> ga <b>/newbot</b> yozib, yangi bot oching — u sizga <b>token</b> beradi. Shu tokenni pastga qo\'ying. Keyin yangi botni ochib <b>/start</b> deb yozing: robot shu chatni eslab qoladi va yangi hujjatlar haqida shu yerga yozadi, siz esa unga buyruq berasiz (/holat, /didox, /yigish, /aktiv, /toxta).<br>Token faqat shu kompyuterda, shifrlangan holda saqlanadi.' +
+    (bor ? '<br><b>Hozir saqlangan.</b> ' + (ulandi ? 'Bot ulangan ✓' : 'Botga «/start» deb yozing — hali ulanmagan.') : '') + '</div>' +
+    '<input type="password" id="ePi" placeholder="Bot tokeni" style="width:100%;box-sizing:border-box;padding:8px;border-radius:7px;border:1px solid var(--ln);background:#0f1b2d;color:var(--tx);font-size:15px">' +
+    '<div class="row" style="margin-top:10px;justify-content:flex-end"><button id="ePx">Bekor</button>' + (bor ? '<button class="no" id="ePo">O\'chirish</button>' : '') + '<button class="ok" id="ePs">Saqlash</button></div></div>';
+  document.body.appendChild(d);
+  const yop = () => d.remove();
+  const yubor = async (v) => { const r = await ishchi.bot(v); if (r && r.xato) { alert(r.xato); return; } yop(); };
+  d.querySelector('#ePx').onclick = yop;
+  d.querySelector('#ePs').onclick = () => { const p = d.querySelector('#ePi').value.trim(); if (!p) return; yubor(p); };
+  if (bor) d.querySelector('#ePo').onclick = () => { if (confirm('Bot tokeni o\'chirilsinmi?')) yubor(''); };
+  d.querySelector('#ePi').onkeydown = (e) => { if (e.key === 'Enter') d.querySelector('#ePs').click(); if (e.key === 'Escape') yop(); };
+  d.querySelector('#ePi').focus();
+}
 $('cAvto').onchange = () => ishchi.sozla({ avto: $('cAvto').checked });
 $('cAuto').onchange = () => ishchi.sozla({ autostart: $('cAuto').checked });
 $('nHar').onchange = () => ishchi.sozla({ har: +$('nHar').value });
