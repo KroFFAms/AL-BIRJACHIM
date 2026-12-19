@@ -33,7 +33,7 @@ function log(m) {
 
 let win = null, tray = null, ishlayapti = false, keyingi = 0, taymer = null, akIsh = false, akToxta = false, yangilaQol = false;
 function send(ch, d) { try { if (win && !win.isDestroyed()) win.webContents.send(ch, d); } catch (_) { /* */ } }
-function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
+function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, bot: !!cfg.botToken, botChat: !!cfg.botChat, akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
 function firma(id) { return cfg.firmalar.find((f) => f.id === id); }
 function yangila(f, o) { Object.assign(f, o); saqla(); holatYubor(); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -297,9 +297,8 @@ async function didoxXabar(f, hujjatlar) {
   log((f.nom || f.id) + ': Didox — ' + yangi.length + ' ta YANGI kiruvchi hujjat');
   const q = yangi.slice(0, 25).map((h) => '• ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
   const matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
-  if (!cfg.ses) { log('Didox xabari yuborilmadi: dastur AL-BIRJACHIM akkauntiga ulanmagan («🔗 Ulash»)'); return; }
-  try { await api('?robot_xabar=1', { method: 'POST', body: { matn } }); log('📨 Didox xabari Telegram\'ga yuborildi'); }
-  catch (e) { log('Didox xabari yuborilmadi: ' + (e && e.message || e)); }
+  if (await botYubor(matn)) log('📨 Didox xabari botga yuborildi');
+  else log('Didox xabari yuborilmadi: bot tokeni yoki chat yo\'q («🤖 Bot» tugmasi)');
 }
 async function hammasi() {
   if (ishlayapti) return;
@@ -599,6 +598,60 @@ async function aktivFirmaIch(f) {
   try { w.hide(); } catch (_) { /* */ }
   return qisqa;
 }
+// ---------- 🤖 Didox boti: alohida Telegram bot (birjadan mustaqil, serversiz) ----------
+// Token faqat shu kompyuterda, Windows bilan shifrlangan holda saqlanadi. Robot Telegram bilan to'g'ridan-to'g'ri gaplashadi.
+function botToken() {
+  try { const b = cfg.botToken; if (!b || !safeStorage.isEncryptionAvailable()) return ''; return safeStorage.decryptString(Buffer.from(b, 'base64')); } catch (_) { return ''; }
+}
+async function botYubor(matn) {
+  const tk = botToken(); if (!tk || !cfg.botChat) return false;
+  try {
+    await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: cfg.botChat, text: String(matn).slice(0, 3900), disable_web_page_preview: true }) }), 30e3, 'Telegram javob bermadi');
+    return true;
+  } catch (e) { log('Bot: xabar yuborilmadi — ' + (e && e.message || e)); return false; }
+}
+function botHolat() {
+  const q = cfg.firmalar.map((f) => '• ' + (f.nom || f.id) + ' — ' + (f.holat || '') + (f.oxirgi ? ' · oxirgi: ' + new Date(f.oxirgi).toLocaleString('ru-RU') : ''));
+  return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\n' + (q.join('\n') || 'Firma yo\'q') +
+    '\n\nYig\'ish: ' + (ishlayapti ? 'ketyapti' : 'bo\'sh') + ' · Aktiv qilish: ' + (akIsh ? 'ketyapti' : 'bo\'sh');
+}
+async function botBuyruq(matn) {
+  const t = String(matn).trim().toLowerCase().replace(/^\//, '').split(/[\s@]/)[0];
+  if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
+  if (/^holat/.test(t)) return botYubor(botHolat());
+  if (/^toxta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
+  if (/^aktiv/.test(t)) { if (akIsh) return botYubor('Aktiv qilish allaqachon ketyapti'); aktivHammasi(); return botYubor('♻️ Aktiv qilish boshlandi — tugagach yozaman'); }
+  if (/^yigish|^yig/.test(t)) { if (ishlayapti) return botYubor('Yig\'ish allaqachon ketyapti'); hammasi(); return botYubor('🔄 Yig\'ish boshlandi'); }
+  if (/^didox/.test(t)) {
+    const dd = cfg.firmalar.filter((f) => f.platforma === 'didox' && f.ochiq !== false);
+    if (!dd.length) return botYubor('Didox firmasi qo\'shilmagan');
+    if (ishlayapti || akIsh) return botYubor('Robot band — tugagach qayta yozing');
+    botYubor('📥 Didox tekshirilmoqda (' + dd.length + ' ta korxona)…');
+    for (const f of dd) { try { await kutib(yigish(f.id), 10 * 60e3, 'vaqt tugadi'); } catch (e) { log((f.nom || f.id) + ': ' + (e && e.message || e)); } }
+    return botYubor('✅ Didox tekshirildi');
+  }
+  return botYubor('Tushunmadim. /yordam — buyruqlar ro\'yxati');
+}
+let botBand = false;
+async function botNavbat() {
+  const tk = botToken(); if (!tk || botBand) return;
+  botBand = true;
+  try {
+    const r = await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/getUpdates?timeout=0&limit=10&offset=' + ((cfg.botOffset || 0) + 1)), 30e3, 'javob yo\'q');
+    const j = await r.json();
+    if (!j || !j.ok || !Array.isArray(j.result) || !j.result.length) return;
+    for (const u of j.result) {
+      cfg.botOffset = u.update_id;
+      const m = u.message || u.edited_message; if (!m || !m.text || !m.chat) continue;
+      if (!cfg.botChat) { cfg.botChat = m.chat.id; saqla(); log('🤖 Bot ulandi — endi buyruqlar shu chatdan qabul qilinadi'); }
+      if (String(m.chat.id) !== String(cfg.botChat)) continue; // begona chatdan buyruq olinmaydi
+      log('🤖 Bot buyrug\'i: ' + String(m.text).slice(0, 40));
+      try { await botBuyruq(m.text); } catch (e) { log('Bot buyrug\'i bajarilmadi: ' + (e && e.message || e)); }
+    }
+    saqla();
+  } catch (_) { /* internet yo'q — keyingi safar */ }
+  finally { botBand = false; }
+}
 async function aktivHammasi() {
   if (akIsh) return;
   // Qulf DARHOL qo'yiladi — aks holda yig'ish tugashini kutayotganda tugma qayta-qayta bosilsa, bir nechta parallel ishga tushib ketadi
@@ -700,6 +753,15 @@ ipcMain.handle('ochir', async (_e, id) => {
   cfg.firmalar = cfg.firmalar.filter((x) => x.id !== id); saqla(); holatYubor();
 });
 ipcMain.handle('sayt', () => { saytgaUlash(); });
+// Didox boti tokeni (faqat shu kompyuterda, shifrlangan)
+ipcMain.handle('bot', (_e, token) => {
+  if (!token) { delete cfg.botToken; delete cfg.botChat; delete cfg.botOffset; saqla(); holatYubor(); log('🤖 Bot tokeni o\'chirildi'); return { ok: true }; }
+  try { cfg.botToken = safeStorage.encryptString(String(token).trim()).toString('base64'); } catch (e) { return { xato: e.message }; }
+  delete cfg.botChat; delete cfg.botOffset; saqla(); holatYubor();
+  log('🤖 Bot tokeni saqlandi — endi botga Telegram\'da «/start» deb yozing');
+  setTimeout(botNavbat, 2000);
+  return { ok: true };
+});
 ipcMain.handle('aktiv', () => { aktivHammasi(); });
 ipcMain.handle('aktiv_toxta', () => { if (akIsh) { akToxta = true; log('⏹ Aktiv qilish to\'xtatilmoqda (joriy tovar tugagach)…'); } });
 // «🔄 Yangilash» tugmasi: hozir tekshiradi, yangisi bo'lsa yuklab, darhol o'rnatib qayta ochadi
@@ -762,6 +824,7 @@ else {
         setTimeout(tek, 90e3); setInterval(tek, 6 * 3600e3);
       } catch (e) { log('Yangilash sozlanmadi: ' + e.message); }
     }
+    setInterval(botNavbat, 45e3); setTimeout(botNavbat, 15e3); // Didox boti buyruqlarini kutadi
     setTimeout(akTekshir, 3 * 60e3); setInterval(akTekshir, 60e3); // ofertalarni aktiv qilish — kuniga bir marta
     holatYubor();
   });
