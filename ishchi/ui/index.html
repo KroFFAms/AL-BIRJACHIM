@@ -47,6 +47,7 @@
   <div class="pn">
     <div class="row" style="margin-bottom:6px"><h3 style="margin:0">🏢 Firmalar</h3><span style="flex:1"></span>
       <button class="ac" data-q="xarid">➕ Firma qo'shish (xarid.uzex.uz)</button>
+      <button data-q="didox">➕ didox.uz</button>
       <button data-q="koop">➕ cooperation.uz</button>
     </div>
     <div class="mu" style="margin-bottom:8px">Har bir firma <b>bir marta</b> ulanadi: ochilgan oynada kalitni tanlab, E-IMZO parolini kiritasiz. Keyin dastur shu firmaning kabinetidan lotlarni o'zi yig'adi. Sessiya tugasa — «Kirish» ni yana bosasiz.</div>
@@ -90,7 +91,7 @@
 <script>
 const $ = (i) => document.getElementById(i);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const PN = { xarid: 'xarid.uzex.uz', koop: 'cooperation.uz' };
+const PN = { xarid: 'xarid.uzex.uz', koop: 'cooperation.uz', didox: 'didox.uz' };
 let H = null;
 function vaqt(s) { if (!s) return '—'; const d = new Date(s); return d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); }
 function tag(h) {
@@ -120,8 +121,8 @@ function chiz() {
     '<div class="mu">' + PN[f.platforma] + ' · ' + tag(f.holat) + (f.bosqich ? ' · ' + esc(f.bosqich) : '') + (f.akHolat ? ' · ♻️ ' + esc(f.akHolat) : '') + ' · oxirgi: ' + vaqt(f.oxirgi) + (f.xato ? '<br><span style="color:#ffb0a8">' + esc(f.xato) + '</span>' : '') + '</div></div>' +
     '<div class="ac-btns">' +
       (f.holat === 'kirish kerak' || f.holat === 'yangi' ? '<button class="ac" data-k="' + f.id + '">🔑 Kirish</button>' : '<button data-y="' + f.id + '"' + (H.ishlayapti ? ' disabled' : '') + '>🔄 Yig\'ish</button>') +
-      (f.platforma === 'xarid' ? '<button data-e="' + f.id + '" title="E-IMZO parolini saqlash — robot imzolashda o\'zi kiritadi (faqat shu kompyuterda, shifrlangan)">🔑 E-IMZO' + ((H.eimzo || []).includes(f.id) ? ' ✓' : '') + '</button>' : '') +
-      (f.platforma === 'xarid' ? '<button data-i="' + f.id + '" title="Firma INN (YaTT — PINFL): bir marta kiritiladi, robot kalitni shu raqam bo\'yicha topadi">INN' + (f.inn ? ' ✓' : '') + '</button>' : '') +
+      (f.platforma === 'xarid' || f.platforma === 'didox' ? '<button data-e="' + f.id + '" title="E-IMZO parolini saqlash — robot imzolashda o\'zi kiritadi (faqat shu kompyuterda, shifrlangan)">🔑 E-IMZO' + ((H.eimzo || []).includes(f.id) ? ' ✓' : '') + '</button>' : '') +
+      (f.platforma === 'xarid' || f.platforma === 'didox' ? '<button data-i="' + f.id + '" title="Firma INN (YaTT — PINFL): bir marta kiritiladi, robot kalitni shu raqam bo\'yicha topadi">INN' + (f.inn ? ' ✓' : '') + '</button>' : '') +
       '<button data-s="' + f.id + '" title="Kabinet oynasini ko\'rsatish">👁</button>' +
       '<button class="no" data-d="' + f.id + '" title="Olib tashlash">✕</button>' +
     '</div></div>').join('') : '<div class="mu">Hali firma yo\'q. Yuqoridagi «➕ Firma qo\'shish» ni bosing.</div>';
