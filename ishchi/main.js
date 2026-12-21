@@ -680,14 +680,16 @@ async function botBuyruq(matn) {
   }
   return botYubor('Tushunmadim. /yordam — buyruqlar ro\'yxati');
 }
-let botBand = false;
+let botBand = false, botXato = false, botTayyor = false;
 async function botNavbat() {
   const tk = botToken(); if (!tk || botBand) return;
   botBand = true;
   try {
     const r = await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/getUpdates?timeout=0&limit=10&offset=' + ((cfg.botOffset || 0) + 1)), 30e3, 'javob yo\'q');
     const j = await r.json();
-    if (!j || !j.ok || !Array.isArray(j.result) || !j.result.length) return;
+    if (!j || !j.ok) { if (!botXato) { botXato = true; log('🤖 Bot: Telegram rad etdi — ' + ((j && (j.description || j.error_code)) || 'javob yo\'q') + ' (token to\'g\'rimi?)'); } return; }
+    if (!botTayyor) { botTayyor = true; botXato = false; log('🤖 Bot ishlayapti — Telegram bilan aloqa bor' + (cfg.botChat ? '' : ', endi botga «/start» deb yozing')); }
+    if (!Array.isArray(j.result) || !j.result.length) return;
     for (const u of j.result) {
       cfg.botOffset = u.update_id;
       const m = u.message || u.edited_message; if (!m || !m.text || !m.chat) continue;
@@ -697,7 +699,7 @@ async function botNavbat() {
       try { await botBuyruq(m.text); } catch (e) { log('Bot buyrug\'i bajarilmadi: ' + (e && e.message || e)); }
     }
     saqla();
-  } catch (_) { /* internet yo'q — keyingi safar */ }
+  } catch (e) { if (!botXato) { botXato = true; log('🤖 Bot: Telegram javob bermadi — ' + (e && e.message || e)); } }
   finally { botBand = false; }
 }
 async function aktivHammasi() {
@@ -807,7 +809,7 @@ ipcMain.handle('bot', (_e, token) => {
   try { cfg.botToken = safeStorage.encryptString(String(token).trim()).toString('base64'); } catch (e) { return { xato: e.message }; }
   delete cfg.botChat; delete cfg.botOffset; saqla(); holatYubor();
   log('🤖 Bot tokeni saqlandi — endi botga Telegram\'da «/start» deb yozing');
-  setTimeout(botNavbat, 2000);
+  botXato = false; botTayyor = false; setTimeout(botNavbat, 2000); setTimeout(botNavbat, 8000);
   return { ok: true };
 });
 ipcMain.handle('aktiv', () => { aktivHammasi(); });
