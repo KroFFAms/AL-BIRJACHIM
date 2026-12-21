@@ -654,23 +654,25 @@ function botToken() {
 async function botYubor(matn) {
   const tk = botToken(); if (!tk || !cfg.botChat) return false;
   try {
-    await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: cfg.botChat, text: String(matn).slice(0, 3900), disable_web_page_preview: true }) }), 30e3, 'Telegram javob bermadi');
+    await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: cfg.botChat, text: String(matn).slice(0, 3900), disable_web_page_preview: true, reply_markup: BOT_TUGMA }) }), 30e3, 'Telegram javob bermadi');
     return true;
   } catch (e) { log('Bot: xabar yuborilmadi — ' + (e && e.message || e)); return false; }
 }
+// Telegram'dagi doimiy tugmalar — buyruqni yozib o'tirmaslik uchun
+const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '⏹ To\'xtat' }]], resize_keyboard: true };
 function botHolat() {
   const q = cfg.firmalar.map((f) => '• ' + (f.nom || f.id) + ' — ' + (f.holat || '') + (f.oxirgi ? ' · oxirgi: ' + new Date(f.oxirgi).toLocaleString('ru-RU') : ''));
   return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\n' + (q.join('\n') || 'Firma yo\'q') +
     '\n\nYig\'ish: ' + (ishlayapti ? 'ketyapti' : 'bo\'sh') + ' · Aktiv qilish: ' + (akIsh ? 'ketyapti' : 'bo\'sh');
 }
 async function botBuyruq(matn) {
-  const t = String(matn).trim().toLowerCase().replace(/^\//, '').split(/[\s@]/)[0];
+  const t = String(matn).toLowerCase().replace(/[^a-z\u0430-\u044f\u0451'\/\s]/gi, ' ').replace(/\s+/g, ' ').trim().replace(/^\//, '');
   if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
-  if (/^holat/.test(t)) return botYubor(botHolat());
-  if (/^toxta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
-  if (/^aktiv/.test(t)) { if (akIsh) return botYubor('Aktiv qilish allaqachon ketyapti'); aktivHammasi(); return botYubor('♻️ Aktiv qilish boshlandi — tugagach yozaman'); }
-  if (/^yigish|^yig/.test(t)) { if (ishlayapti) return botYubor('Yig\'ish allaqachon ketyapti'); hammasi(); return botYubor('🔄 Yig\'ish boshlandi'); }
-  if (/^didox/.test(t)) {
+  if (/holat/.test(t)) return botYubor(botHolat());
+  if (/to.?xta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
+  if (/aktiv/.test(t)) { if (akIsh) return botYubor('Aktiv qilish allaqachon ketyapti'); aktivHammasi(); return botYubor('♻️ Aktiv qilish boshlandi — tugagach yozaman'); }
+  if (/yig/.test(t)) { if (ishlayapti) return botYubor('Yig\'ish allaqachon ketyapti'); hammasi(); return botYubor('🔄 Yig\'ish boshlandi'); }
+  if (/didox/.test(t)) {
     const dd = cfg.firmalar.filter((f) => f.platforma === 'didox' && f.ochiq !== false);
     if (!dd.length) return botYubor('Didox firmasi qo\'shilmagan');
     if (ishlayapti || akIsh) return botYubor('Robot band — tugagach qayta yozing');
