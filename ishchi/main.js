@@ -273,6 +273,7 @@ async function yigish(id) {
     if (!S || S.holat === 'ISHLAYAPTI') throw new Error('12 daqiqada tugamadi — o\'tkazib yuborildi');
     if (S.holat === 'KIRISH_KERAK') { yangila(f, { holat: 'kirish kerak' }); log((f.nom || f.id) + ': kirish kerak'); return; }
     if (S.holat === 'XATO') throw new Error(S.xato || 'noma\'lum xato');
+    if (f.platforma === 'didox') { try { await didoxImzoRo(f, w); } catch (_) { /* */ } }
     if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) { try { await didoxXabar(f, S.hujjatlar, w); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); } }
     const n = S.edokon_soni ?? S.soni ?? (S.natija && S.natija.edokon) ?? '';
     yangila(f, { holat: 'tayyor', oxirgi: new Date().toISOString(), xato: '', bosqich: '' });
@@ -326,6 +327,92 @@ function didoxCsv(f, satrlar) {
     fs.appendFileSync(fayl, matn, 'utf8');
     return fayl;
   } catch (e) { log('Tovarlar fayli yozilmadi: ' + (e && e.message || e)); return ''; }
+}
+// ---------- ✍️ Didox: imzo kutayotgan hujjatlar ----------
+const DIDOX_RO_JS = `(() => {
+  const mat = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+  const tr0 = document.querySelector('table tr');
+  const h = tr0 ? [...tr0.children].map((c) => mat(c).toUpperCase()) : [];
+  const top = (re) => h.findIndex((x) => re.test(x));
+  const U = { tur: top(/ТУРИ|ТИП|TURI/), kim: top(/КОНТРАГЕНТ/), raqam: top(/ҲУЖЖАТ РАҚАМИ|НОМЕР ДОКУМ/), sana: top(/ЯНГИЛАНГАН|ОБНОВЛ/), summa: top(/ҚҚС БИЛАН СУММА|СУММА С НДС/) };
+  const out = [];
+  for (const tr of [...document.querySelectorAll('table tr')].slice(1)) {
+    const td = [...tr.children]; if (td.length < 4) continue;
+    const q = (i) => (i >= 0 && td[i] ? mat(td[i]) : '');
+    const tur = q(U.tur); if (!tur) continue;
+    const a = tr.querySelector('a[href]');
+    out.push({ tur, kim: q(U.kim), raqam: q(U.raqam), sana: q(U.sana), summa: q(U.summa), havola: a ? a.href : '' });
+  }
+  return JSON.stringify({ hujjatlar: out });
+})()`;
+// Hujjat sahifasida «Имзолаш» tugmasini bosadi (E-IMZO parolini yozuvchi kiritadi)
+const DIDOX_IMZO_JS = `(async () => {
+  const sl = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (e) => e && e.offsetParent !== null;
+  const top = (re) => [...document.querySelectorAll('button,a')].find((e) => vis(e) && re.test(e.textContent.replace(/\\s+/g, ' ').trim()));
+  let b = null;
+  for (let i = 0; i < 20 && !b; i++) { b = top(/^(Имзолаш|Подписать|Imzolash)$/i); if (!b) await sl(500); }
+  if (!b) return 'TUGMA_YOQ';
+  b.click(); await sl(2500);
+  // Oyna chiqsa — tasdiqlash tugmasi bosiladi (kalit tanlashni E-IMZO o'zi so'raydi)
+  const t = top(/^(Имзолаш|Подписать|Тасдиқлаш|Подтвердить|Давом этиш|ОК|OK)$/i);
+  if (t && t !== b) { t.click(); await sl(1500); }
+  return 'BOSILDI';
+})()`;
+// Imzo kutayotganlar ro'yxatini o'qiydi (yig'ishdan keyin)
+async function didoxImzoRo(f, w) {
+  try {
+    await ochish(w, 'https://didox.uz/documents/new?tab=waiting_your_signature&page=1&limit=50');
+    const r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_RO_JS), 45e3, 'ro\'yxat javob bermadi'));
+    cfg.didoxImzo = cfg.didoxImzo || {};
+    cfg.didoxImzo[f.id] = (r.hujjatlar || []).slice(0, 60);
+    saqla();
+    return cfg.didoxImzo[f.id].length;
+  } catch (e) { log((f.nom || f.id) + ': imzo ro\'yxati o\'qilmadi — ' + (e && e.message || e)); return -1; }
+}
+// Botga ro'yxatni raqamlab yuboradi; imzolash faqat shu raqamlar bo'yicha, foydalanuvchi buyrug'i bilan
+function didoxImzoMatn() {
+  const flat = [];
+  for (const f of cfg.firmalar) {
+    if (f.platforma !== 'didox') continue;
+    for (const h of ((cfg.didoxImzo || {})[f.id] || [])) flat.push({ fid: f.id, fnom: f.nom || f.id, ...h });
+  }
+  cfg.didoxImzoRo = flat; saqla();
+  if (!flat.length) return '✍️ Imzo kutayotgan hujjat yo\'q.';
+  const q = flat.slice(0, 40).map((h, i) => (i + 1) + '. ' + h.fnom + ' · ' + String(h.tur).replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
+  return '✍️ Imzo kutmoqda — ' + flat.length + ' ta\n' + q.join('\n') +
+    (flat.length > 40 ? '\n… va yana ' + (flat.length - 40) + ' ta' : '') +
+    '\n\nImzolash uchun yozing: /imzo 1,3,5 — yoki bitta: /imzo 2\nRobot faqat siz yozgan raqamlarni imzolaydi.';
+}
+// Faqat foydalanuvchi buyurgan raqamlarni imzolaydi
+async function didoxImzola(raqamlar) {
+  const ro = cfg.didoxImzoRo || [];
+  if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
+  const nat = [];
+  for (const n of raqamlar.slice(0, 15)) {
+    const h = ro[n - 1];
+    if (!h) { nat.push(n + ': ro\'yxatda yo\'q'); continue; }
+    const f = firma(h.fid);
+    if (!f) { nat.push(n + ': firma topilmadi'); continue; }
+    if (!h.havola || !/didox\.uz\/documents\//.test(h.havola)) { nat.push(n + ': havola yo\'q'); continue; }
+    const w = firmaOynasi(f, false);
+    const tp = parolBoshla(f);
+    try {
+      await ochish(w, h.havola);
+      const r = String(await kutib(w.webContents.executeJavaScript(DIDOX_IMZO_JS), 90e3, 'sahifa javob bermadi'));
+      if (r !== 'BOSILDI') { nat.push(n + ': ' + r); break; }
+      let ok = false;
+      for (let i = 0; i < 30 && !ok; i++) {
+        await sleep(2000);
+        try { ok = JSON.parse(await kutib(w.webContents.executeJavaScript('JSON.stringify({i:/ИМЗОЛАНГАН|ПОДПИСАН|Imzolangan/i.test(document.body.innerText)})'), 20e3, 'javob yo\'q')).i; } catch (_) { /* */ }
+      }
+      nat.push(n + '. ' + (h.raqam || '') + ': ' + (ok ? 'imzolandi ✅' : 'imzo tasdiqlanmadi ⚠️'));
+      log((f.nom || f.id) + ': Didox imzo — ' + (h.raqam || '') + ' — ' + (ok ? 'imzolandi' : 'tasdiqlanmadi'));
+      if (!ok) break;
+    } catch (e) { nat.push(n + ': xato — ' + (e && e.message || e)); break; }
+    finally { tp(); }
+  }
+  return '✍️ Imzolash natijasi:\n' + nat.join('\n');
 }
 // Didox: yangi kiruvchi hujjatlar haqida Telegram xabari. Har hujjat bir marta aytiladi; birinchi yig'ishda faqat ro'yxat saqlanadi.
 async function didoxXabar(f, hujjatlar, w) {
@@ -659,7 +746,7 @@ async function botYubor(matn) {
   } catch (e) { log('Bot: xabar yuborilmadi — ' + (e && e.message || e)); return false; }
 }
 // Telegram'dagi doimiy tugmalar — buyruqni yozib o'tirmaslik uchun
-const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '⏹ To\'xtat' }]], resize_keyboard: true };
+const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '✍️ Imzo' }, { text: '⏹ To\'xtat' }]], resize_keyboard: true };
 function botHolat() {
   const q = cfg.firmalar.map((f) => '• ' + (f.nom || f.id) + ' — ' + (f.holat || '') + (f.oxirgi ? ' · oxirgi: ' + new Date(f.oxirgi).toLocaleString('ru-RU') : ''));
   return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\n' + (q.join('\n') || 'Firma yo\'q') +
@@ -667,7 +754,9 @@ function botHolat() {
 }
 async function botBuyruq(matn) {
   const t = String(matn).toLowerCase().replace(/[^a-z\u0430-\u044f\u0451'\/\s]/gi, ' ').replace(/\s+/g, ' ').trim().replace(/^\//, '');
-  if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
+  if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/imzo — imzo kutayotgan hujjatlar ro\'yxati\n/imzo 1,3 — shu raqamlarni imzolash\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
+  if (/^imzo\s*\d/.test(t) || /^\/?imzo\s*\d/.test(t)) { const r = String(matn).replace(/^\/?\s*imzo/i, '').split(/[^0-9]+/).filter(Boolean).map(Number).filter((x) => x > 0); if (!r.length) return botYubor('Raqam yozing, masalan: /imzo 1,3'); botYubor('✍️ Imzolanmoqda: ' + r.join(', ') + ' — tugagach yozaman'); return botYubor(await didoxImzola(r)); }
+  if (/imzo/.test(t)) return botYubor(didoxImzoMatn());
   if (/holat/.test(t)) return botYubor(botHolat());
   if (/to.?xta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
   if (/aktiv/.test(t)) { if (akIsh) return botYubor('Aktiv qilish allaqachon ketyapti'); aktivHammasi(); return botYubor('♻️ Aktiv qilish boshlandi — tugagach yozaman'); }
