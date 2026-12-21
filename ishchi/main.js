@@ -273,7 +273,7 @@ async function yigish(id) {
     if (!S || S.holat === 'ISHLAYAPTI') throw new Error('12 daqiqada tugamadi — o\'tkazib yuborildi');
     if (S.holat === 'KIRISH_KERAK') { yangila(f, { holat: 'kirish kerak' }); log((f.nom || f.id) + ': kirish kerak'); return; }
     if (S.holat === 'XATO') throw new Error(S.xato || 'noma\'lum xato');
-    if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) { try { await didoxXabar(f, S.hujjatlar); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); } }
+    if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) { try { await didoxXabar(f, S.hujjatlar, w); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); } }
     const n = S.edokon_soni ?? S.soni ?? (S.natija && S.natija.edokon) ?? '';
     yangila(f, { holat: 'tayyor', oxirgi: new Date().toISOString(), xato: '', bosqich: '' });
     log((f.nom || f.id) + ': yig\'ildi' + (n !== '' ? ' (' + n + ' ta lot)' : ''));
@@ -282,8 +282,53 @@ async function yigish(id) {
     log((f.nom || f.id) + ': XATO — ' + (e && e.message || e));
   }
 }
+const DIDOX_TOVAR_JS = `(() => {
+  const mat = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
+  const T = [...document.querySelectorAll('table')].find((t) => /Маҳсулот номи|Наименование товара|Mahsulot nomi/i.test(t.innerText));
+  const t0 = [...document.querySelectorAll('table')][0];
+  const bosh = t0 ? mat(t0) : '';
+  const yet = bosh.match(/(?:Етказиб берувчи|Поставщик|Yetkazib beruvchi)\\s*:?\\s*(.+?)\\s*(?:Манзил|Адрес|Manzil)/);
+  const stir = bosh.match(/(?:СТИР|ИНН|STIR)\\s*\\)?\\s*:?\\s*(\\d{9})/);
+  if (!T) return JSON.stringify({ yetkazib: yet ? yet[1] : '', stir: stir ? stir[1] : '', tovarlar: [] });
+  const rows = [...T.querySelectorAll('tr')].map((r) => [...r.children].map((c) => mat(c)));
+  const dat = rows.filter((r) => r.length >= 9 && /^\\d+$/.test(r[0]) && r[1] && !/^\\d+$/.test(r[1]));
+  return JSON.stringify({
+    yetkazib: yet ? yet[1] : '', stir: stir ? stir[1] : '',
+    tovarlar: dat.map((r) => ({ nom: r[1], ikpu: String(r[2] || '').split(' - ')[0], birlik: r[3], miqdor: r[4], narx: r[5], summa: r[6], qqs: r[7], qqsSumma: r[8], jami: r[9] || '' })),
+  });
+})()`;
+// Yangi hujjatlarni birma-bir ochib, tovarlar ro'yxatini o'qiydi
+async function didoxTovarlar(f, w, yangi) {
+  const out = [];
+  for (const h of yangi.slice(0, 40)) {
+    if (!h.havola || !/didox\.uz\/documents\//.test(h.havola)) continue;
+    try {
+      await ochish(w, h.havola);
+      const r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 45e3, 'hujjat javob bermadi'));
+      for (const t of (r.tovarlar || [])) out.push({ sana: h.sana || '', hujjat: h.raqam || '', tur: h.tur || '', yetkazib: r.yetkazib || h.kim || '', stir: r.stir || '', ...t });
+    } catch (e) { log((f.nom || f.id) + ': hujjat o\'qilmadi (' + (h.raqam || '') + ') — ' + (e && e.message || e)); }
+  }
+  return out;
+}
+// Tovarlarni Excel ochadigan faylga yozadi: Hujjatlar/AL-BIRJACHIM Didox/<korxona> — <oy>.csv
+function didoxCsv(f, satrlar) {
+  if (!satrlar.length) return '';
+  const dir = path.join(app.getPath('documents'), 'AL-BIRJACHIM Didox');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { /* */ }
+  const oy = new Date().toISOString().slice(0, 7);
+  const nomF = String(f.nom || f.id).replace(/[\\/:*?"<>|]/g, '').slice(0, 40).trim();
+  const fayl = path.join(dir, nomF + ' - ' + oy + '.csv');
+  const bosh = 'Sana;Hujjat;Turi;Yetkazib beruvchi;STIR;Tovar;IKPU;Birlik;Miqdor;Narx;Summa;QQS;QQS summa;Jami\n';
+  const q = (x) => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"';
+  const matn = satrlar.map((s) => [s.sana, s.hujjat, s.tur, s.yetkazib, s.stir, s.nom, s.ikpu, s.birlik, s.miqdor, s.narx, s.summa, s.qqs, s.qqsSumma, s.jami].map(q).join(';')).join('\n') + '\n';
+  try {
+    if (!fs.existsSync(fayl)) fs.writeFileSync(fayl, '\ufeff' + bosh, 'utf8');
+    fs.appendFileSync(fayl, matn, 'utf8');
+    return fayl;
+  } catch (e) { log('Tovarlar fayli yozilmadi: ' + (e && e.message || e)); return ''; }
+}
 // Didox: yangi kiruvchi hujjatlar haqida Telegram xabari. Har hujjat bir marta aytiladi; birinchi yig'ishda faqat ro'yxat saqlanadi.
-async function didoxXabar(f, hujjatlar) {
+async function didoxXabar(f, hujjatlar, w) {
   cfg.didox = cfg.didox || {};
   const birinchi = !cfg.didox[f.id];
   const korilgan = new Set(cfg.didox[f.id] || []);
@@ -295,8 +340,11 @@ async function didoxXabar(f, hujjatlar) {
   if (birinchi) { log((f.nom || f.id) + ': Didox — ' + kir.length + ' ta kiruvchi hujjat ro\'yxatga olindi (birinchi marta, xabar yuborilmadi)'); return; }
   if (!yangi.length) { log((f.nom || f.id) + ': Didox — yangi hujjat yo\'q'); return; }
   log((f.nom || f.id) + ': Didox — ' + yangi.length + ' ta YANGI kiruvchi hujjat');
+  let fayl = '';
+  if (w) { const tv = await didoxTovarlar(f, w, yangi); fayl = didoxCsv(f, tv); if (fayl) log((f.nom || f.id) + ': ' + tv.length + ' ta tovar jadvalga yozildi — ' + fayl); }
   const q = yangi.slice(0, 25).map((h) => '• ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
-  const matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
+  let matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
+  if (fayl) matn += '\n\n📄 Tovarlar jadvali: ' + fayl;
   if (await botYubor(matn)) log('📨 Didox xabari botga yuborildi');
   else log('Didox xabari yuborilmadi: bot tokeni yoki chat yo\'q («🤖 Bot» tugmasi)');
 }
