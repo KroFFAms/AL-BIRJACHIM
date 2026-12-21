@@ -423,7 +423,9 @@ async function didoxXabar(f, hujjatlar, w) {
   const kir = hujjatlar.filter((h) => h && h.kiruvchi);
   const yangi = kir.filter((h) => !korilgan.has(kalit(h)));
   for (const h of kir) korilgan.add(kalit(h));
-  cfg.didox[f.id] = [...korilgan].slice(-800); saqla();
+  cfg.didox[f.id] = [...korilgan].slice(-800);
+  cfg.didoxOxirgi = cfg.didoxOxirgi || {}; cfg.didoxOxirgi[f.id] = kir.slice(0, 60); cfg.didoxVaqt = Date.now();
+  saqla();
   if (birinchi) { log((f.nom || f.id) + ': Didox — ' + kir.length + ' ta kiruvchi hujjat ro\'yxatga olindi (birinchi marta, xabar yuborilmadi)'); return; }
   if (!yangi.length) { log((f.nom || f.id) + ': Didox — yangi hujjat yo\'q'); return; }
   log((f.nom || f.id) + ': Didox — ' + yangi.length + ' ta YANGI kiruvchi hujjat');
@@ -745,6 +747,57 @@ async function botYubor(matn) {
     return true;
   } catch (e) { log('Bot: xabar yuborilmadi — ' + (e && e.message || e)); return false; }
 }
+// ---------- 💬 Botga erkin savol: robot o'z ma'lumotidan javob beradi (AI'siz, bepul) ----------
+function botSon(s) { const n = parseFloat(String(s || '').replace(/[^\d.,-]/g, '').replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
+function botPul(n) { return Math.round(n).toLocaleString('ru-RU') + ' so\'m'; }
+function botFirmaTop(t) {
+  let eng = null, ball = 0;
+  for (const f of cfg.firmalar) {
+    const so = String(f.nom || '').toLowerCase().replace(/["'«»]/g, '').split(/[\s,.-]+/).filter((x) => x.length > 2);
+    const b = so.filter((x) => t.includes(x)).length;
+    if (b > ball) { ball = b; eng = f; }
+  }
+  return ball ? eng : null;
+}
+function botSavol(matn) {
+  const t = String(matn).toLowerCase().replace(/[^a-zа-яё0-9'\s]/gi, ' ').replace(/\s+/g, ' ').trim();
+  const f0 = botFirmaTop(t);
+  const dd = cfg.firmalar.filter((f) => f.platforma === 'didox' && (!f0 || f.id === f0.id));
+  const oxirgi = (f) => ((cfg.didoxOxirgi || {})[f.id] || []);
+  const imzo = (f) => ((cfg.didoxImzo || {})[f.id] || []);
+  if (/imzo|подпис|imzola/.test(t)) {
+    const q = dd.map((f) => '• ' + (f.nom || f.id) + ' — ' + imzo(f).length + ' ta').filter(Boolean);
+    const jami = dd.reduce((s, f) => s + imzo(f).length, 0);
+    return '✍️ Imzo kutmoqda — jami ' + jami + ' ta\n' + q.join('\n') + '\n\nRo\'yxat uchun: ✍️ Imzo tugmasi';
+  }
+  if (/summa|qancha|сумм|skolko|pul|нарх/.test(t)) {
+    let jami = 0; const q = [];
+    for (const f of dd) { const s = oxirgi(f).reduce((a, h) => a + botSon(h.summa), 0); jami += s; if (s) q.push('• ' + (f.nom || f.id) + ' — ' + botPul(s)); }
+    if (!jami) return 'Hozircha summa ma\'lumoti yo\'q — robot hali hujjatlarni o\'qimagan.';
+    return '💰 Oxirgi o\'qilgan kiruvchi hujjatlar summasi: ' + botPul(jami) + '\n' + q.join('\n');
+  }
+  if (/tovar|mahsulot|excel|jadval|fayl|товар|файл/.test(t)) {
+    return '📄 Tovarlar jadvali shu papkada:\n' + path.join(app.getPath('documents'), 'AL-BIRJACHIM Didox') +
+      '\nHar korxona va har oy uchun alohida fayl, Excel\'da ochiladi.';
+  }
+  if (/hujjat|faktura|kirim|yangi|keldi|документ|счет|приход|nima bor/.test(t)) {
+    const q = [];
+    let jami = 0;
+    for (const f of dd) {
+      const o = oxirgi(f); jami += o.length;
+      if (!o.length) continue;
+      q.push('• ' + (f.nom || f.id) + ' — ' + o.length + ' ta');
+      for (const h of o.slice(0, 5)) q.push('   · ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : ''));
+    }
+    if (!jami) return 'Hozircha hujjat yo\'q — robot hali o\'qimagan yoki kiruvchi hujjat kelmagan.';
+    return '📥 Oxirgi o\'qilgan kiruvchi hujjatlar — jami ' + jami + ' ta' + (cfg.didoxVaqt ? ' (' + new Date(cfg.didoxVaqt).toLocaleString('ru-RU') + ')' : '') + '\n' + q.join('\n');
+  }
+  if (f0) {
+    return '📋 ' + (f0.nom || f0.id) + ' — holati: ' + (f0.holat || '') + (f0.oxirgi ? ', oxirgi: ' + new Date(f0.oxirgi).toLocaleString('ru-RU') : '') +
+      (f0.platforma === 'didox' ? '\nKiruvchi hujjatlar: ' + oxirgi(f0).length + ' ta · imzo kutmoqda: ' + imzo(f0).length + ' ta' : '');
+  }
+  return '';
+}
 // Telegram'dagi doimiy tugmalar — buyruqni yozib o'tirmaslik uchun
 const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '✍️ Imzo' }, { text: '⏹ To\'xtat' }]], resize_keyboard: true };
 function botHolat() {
@@ -769,7 +822,9 @@ async function botBuyruq(matn) {
     for (const f of dd) { try { await kutib(yigish(f.id), 10 * 60e3, 'vaqt tugadi'); } catch (e) { log((f.nom || f.id) + ': ' + (e && e.message || e)); } }
     return botYubor('✅ Didox tekshirildi');
   }
-  return botYubor('Tushunmadim. /yordam — buyruqlar ro\'yxati');
+  const j = botSavol(matn);
+  if (j) return botYubor(j);
+  return botYubor('Tushunmadim. Savol berib ko\'ring: «nechta imzo kutyapti», «bugun nima keldi», «summa qancha», «tovarlar fayli qayerda».\n/yordam — buyruqlar ro\'yxati');
 }
 let botBand = false, botXato = false, botTayyor = false;
 async function botNavbat() {
