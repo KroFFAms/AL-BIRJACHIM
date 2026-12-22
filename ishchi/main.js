@@ -7,6 +7,8 @@ const { spawn } = require('child_process');
 let autoUpdater = null; try { ({ autoUpdater } = require('electron-updater')); } catch (_) { /* dev rejimda yo'q bo'lishi mumkin */ }
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const zlib = require('zlib');
 
 const BASE = 'https://kroffams.github.io/AL-BIRJACHIM/';
 const PLAT = {
@@ -33,7 +35,7 @@ function log(m) {
 
 let win = null, tray = null, ishlayapti = false, keyingi = 0, taymer = null, akIsh = false, akToxta = false, yangilaQol = false;
 function send(ch, d) { try { if (win && !win.isDestroyed()) win.webContents.send(ch, d); } catch (_) { /* */ } }
-function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, bot: !!cfg.botToken, botChat: !!cfg.botChat, akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
+function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, bot: !!cfg.botToken, botChat: !!cfg.botChat, bux: !!(cfg.bux && cfg.bux.url && cfg.buxPw), buxEmail: (cfg.bux || {}).email || '', buxUrl: (cfg.bux || {}).url || '', kunlikYoq: !!cfg.kunlikYoq, kunlikVaqt: cfg.kunlikVaqt || '08:30', bankPapka: cfg.bankPapka || '', bankKorxona: cfg.bankKorxona || '', akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
 function firma(id) { return cfg.firmalar.find((f) => f.id === id); }
 function yangila(f, o) { Object.assign(f, o); saqla(); holatYubor(); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -414,6 +416,284 @@ async function didoxImzola(raqamlar) {
   }
   return '✍️ Imzolash natijasi:\n' + nat.join('\n');
 }
+
+// ---------- AL Buxgalter paneliga yuborish ----------
+// Didox hujjatlari va tovarlari panelning Supabase bazasiga yoziladi (rows jadvali).
+// Parol faqat shu kompyuterda, shifrlangan holda saqlanadi.
+let buxSess = null;
+function buxParol() {
+  try { const b = cfg.buxPw; if (!b || !safeStorage.isEncryptionAvailable()) return ''; return safeStorage.decryptString(Buffer.from(b, 'base64')); } catch (_) { return ''; }
+}
+function buxBor() { const c = cfg.bux || {}; return !!(c.url && c.key && c.email && cfg.buxPw); }
+async function buxKirish() {
+  if (buxSess && Date.now() < buxSess.exp) return buxSess.at;
+  const c = cfg.bux || {};
+  const r = await kutib(net.fetch(c.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: c.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: c.email, password: buxParol() }) }), 30e3, 'Buxgalter paneli javob bermadi');
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error('panelga kirilmadi (' + (j.error_description || j.msg || j.message || r.status) + ')');
+  buxSess = { at: j.access_token, exp: Date.now() + ((+j.expires_in || 3600) * 1000) - 60000 };
+  return buxSess.at;
+}
+async function buxYubor(satrlar) {
+  if (!buxBor() || !satrlar.length) return 0;
+  const c = cfg.bux; const at = await buxKirish(); let n = 0;
+  for (let i = 0; i < satrlar.length; i += 200) {
+    const qism = satrlar.slice(i, i + 200);
+    const r = await kutib(net.fetch(c.url + '/rest/v1/rows?on_conflict=co,kind,id', { method: 'POST', headers: { apikey: c.key, Authorization: 'Bearer ' + at, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' } , body: JSON.stringify(qism) }), 60e3, 'Buxgalter paneli javob bermadi');
+    if (!r.ok) { const t = await r.text().catch(() => ''); buxSess = null; throw new Error('panel xatosi ' + r.status + ' ' + String(t).slice(0, 120)); }
+    n += qism.length;
+  }
+  return n;
+}
+const buxId = (s) => crypto.createHash('md5').update(String(s)).digest('hex').slice(0, 20);
+async function buxDidox(f, hujjatlar, tovarlar) {
+  if (!buxBor()) return;
+  const co = String(f.nom || f.id).slice(0, 60);
+  const kutyapti = new Set((((cfg.didoxImzo || {})[f.id]) || []).map((h) => String(h.raqam || '')).filter(Boolean));
+  const ts = Date.now(); const satr = [];
+  // Hujjat bo'yicha QQS va QQSsiz summa — tovarlar jadvalidan yig'iladi (ro'yxatda alohida ustun yo'q)
+  const son = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(/[\s\u00a0]/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+  const pul = {};
+  for (const t of (tovarlar || [])) {
+    const k = String(t.hujjat || ''); if (!k) continue;
+    pul[k] = pul[k] || { summa: 0, qqs: 0 };
+    pul[k].summa += son(t.summa); pul[k].qqs += son(t.qqsSumma);
+  }
+  for (const h of (hujjatlar || [])) {
+    if (!h || !h.tur) continue;
+    const m = pul[String(h.raqam || '')] || null;
+    satr.push({ co, kind: 'didox', id: buxId(co + '|' + (h.tur || '') + '|' + (h.raqam || '') + '|' + (h.kim || '')), deleted: false, ts,
+      data: { tur: h.tur || '', raqam: h.raqam || '', sana: h.sana || '', kim: h.kim || '', holat: h.holat || '', jami: h.summa || '', summa: m ? m.summa : '', qqs: m ? m.qqs : '', yon: h.kiruvchi ? 'kirim' : 'chiqim', imzo: kutyapti.has(String(h.raqam || '')), havola: h.havola || '' } });
+  }
+  (tovarlar || []).forEach((t, i) => {
+    satr.push({ co, kind: 'dtov', id: buxId(co + '|' + (t.hujjat || '') + '|' + (t.nom || '') + '|' + i), deleted: false, ts,
+      data: { hujjat: t.hujjat || '', sana: t.sana || '', kim: t.yetkazib || '', stir: t.stir || '', tovar: t.nom || '', ikpu: t.ikpu || '', birlik: t.birlik || '', miqdor: t.miqdor || '', narx: t.narx || '', summa: t.summa || '', qqs: t.qqs || '', qqssumma: t.qqsSumma || '', jami: t.jami || '' } });
+  });
+  const n = await buxYubor(satr);
+  if (n) log((f.nom || f.id) + ': Buxgalter paneliga ' + n + ' ta qator yuborildi');
+}
+
+
+// ---------- Bank ko'chirmasi: papkani kuzatib, panelga yuboradi ----------
+// .xlsx ni qo'shimcha kutubxonasiz o'qiymiz: xlsx — bu ichida XML bo'lgan zip fayl.
+function zipOchish(buf) {
+  const out = {};
+  let e = -1;
+  for (let i = buf.length - 22; i >= 0 && i > buf.length - 66000; i--) if (buf.readUInt32LE(i) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('fayl zip emas');
+  const n = buf.readUInt16LE(e + 10); let p = buf.readUInt32LE(e + 16);
+  for (let k = 0; k < n; k++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) break;
+    const usul = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28),
+      el = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), lho = buf.readUInt32LE(p + 42);
+    const nom = buf.toString('utf8', p + 46, p + 46 + nl);
+    const lnl = buf.readUInt16LE(lho + 26), lel = buf.readUInt16LE(lho + 28);
+    const b = buf.slice(lho + 30 + lnl + lel, lho + 30 + lnl + lel + csize);
+    try { out[nom] = usul === 0 ? b : zlib.inflateRawSync(b); } catch (_) { /* o'tkazamiz */ }
+    p += 46 + nl + el + cl;
+  }
+  return out;
+}
+const xmlMatn = (x) => String(x).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const ustunRaqam = (r) => { const m = String(r).match(/^([A-Z]+)/); if (!m) return 0; let n = 0; for (const c of m[1]) n = n * 26 + (c.charCodeAt(0) - 64); return n - 1; };
+// Excel sanasi raqam bo'lib keladi: 1899-12-30 dan boshlab kunlar soni
+function excelSana(n) {
+  const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+  const p = (x) => String(x).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+}
+function xlsxQatorlar(buf) {
+  const z = zipOchish(buf);
+  const sh = Object.keys(z).find((k) => /^xl\/worksheets\/sheet1\.xml$/.test(k)) || Object.keys(z).find((k) => /^xl\/worksheets\/.*\.xml$/.test(k));
+  if (!sh) throw new Error('varaq topilmadi');
+  let ss = [];
+  if (z['xl/sharedStrings.xml']) ss = (z['xl/sharedStrings.xml'].toString('utf8').match(/<si[\s>][\s\S]*?<\/si>|<si\/>/g) || []).map((x) => xmlMatn((x.match(/<t[^>]*>[\s\S]*?<\/t>/g) || []).join('')));
+  const xml = z[sh].toString('utf8'), out = [];
+  for (const tr of (xml.match(/<row[\s>][\s\S]*?<\/row>|<row[^>]*\/>/g) || [])) {
+    const qator = [];
+    for (const td of (tr.match(/<c[\s>][\s\S]*?<\/c>|<c[^>]*\/>/g) || [])) {
+      const r = (td.match(/\sr="([A-Z]+\d+)"/) || [])[1] || '', t = (td.match(/\st="(\w+)"/) || [])[1] || '';
+      const v = (td.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+      const isx = (td.match(/<is>[\s\S]*?<\/is>/) || [])[0];
+      let q = '';
+      if (t === 's' && v != null) q = ss[+v] || '';
+      else if (isx) q = xmlMatn(isx);
+      else if (v != null) q = xmlMatn(v);
+      qator[r ? ustunRaqam(r) : qator.length] = q;
+    }
+    out.push(qator);
+  }
+  return out;
+}
+function csvQatorlar(matn) {
+  const satr = matn.split(/\r?\n/).filter((x) => x.trim());
+  if (!satr.length) return [];
+  const aj = [';', '\t', ',', '|'].map((c) => [c, satr.slice(0, 20).reduce((a, l) => a + (l.split(c).length - 1), 0)]).sort((a, b) => b[1] - a[1])[0][0];
+  const out = [];
+  for (const l of satr) {
+    const q = []; let cur = '', ich = false;
+    for (let i = 0; i < l.length; i++) {
+      const c = l[i];
+      if (ich) { if (c === '"') { if (l[i + 1] === '"') { cur += '"'; i++; } else ich = false; } else cur += c; }
+      else if (c === '"' && !cur) ich = true;
+      else if (c === aj) { q.push(cur.trim()); cur = ''; }
+      else cur += c;
+    }
+    q.push(cur.trim()); out.push(q);
+  }
+  return out;
+}
+function bankSana(v) {
+  if (v == null || v === '') return '';
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  m = s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})/); if (m) return m[3] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+  const n = parseFloat(s);
+  if (!isNaN(n) && n > 20000 && n < 80000 && /^\d+(\.\d+)?$/.test(s)) return excelSana(n);
+  return '';
+}
+function bankSon(v) {
+  if (v == null) return NaN;
+  let s = String(v).replace(/[\s\u00a0]/g, ''); if (!s) return NaN;
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+  else if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else s = s.replace(',', '.');
+  return /^-?\d+(\.\d+)?$/.test(s) ? parseFloat(s) : NaN;
+}
+// Ustunlarni sarlavha so'zidan, topilmasa — ma'lumotning o'zidan topamiz
+function bankUstunlar(qatorlar) {
+  const bosh = qatorlar.slice(0, 15), en = Math.max(0, ...bosh.map((r) => r.length));
+  let sana = -1, izoh = -1, kirim = -1, chiqim = -1;
+  for (const r of bosh) {
+    for (let i = 0; i < r.length; i++) {
+      const t = String(r[i] || '').toLowerCase();
+      if (!t) continue;
+      if (sana < 0 && /^(sana|дата|date)/.test(t)) sana = i;
+      if (izoh < 0 && /(izoh|назначени|наименование платежа|to.?lov|maqsad|описание|содержан|izohi)/.test(t)) izoh = i;
+      if (kirim < 0 && /(kirim|приход|кредит|credit|поступлени)/.test(t)) kirim = i;
+      if (chiqim < 0 && /(chiqim|расход|дебет|debet|debit|списан)/.test(t)) chiqim = i;
+    }
+    if (sana >= 0 && (kirim >= 0 || chiqim >= 0)) break;
+  }
+  if (sana < 0 || izoh < 0 || (kirim < 0 && chiqim < 0)) {
+    const ds = [], ns = [], ts = [];
+    for (let i = 0; i < en; i++) {
+      let d = 0, n = 0, t = 0, c = 0, mx = 0;
+      for (const r of qatorlar.slice(0, 200)) {
+        const v = r[i]; if (v === '' || v == null) continue; c++;
+        if (bankSana(v)) d++; else if (!isNaN(bankSon(v))) { n++; mx = Math.max(mx, Math.abs(bankSon(v))); } else t += String(v).length;
+      }
+      ds[i] = d; ns[i] = (n >= 2 && mx >= 1000) ? n : 0; ts[i] = c ? t / c : 0;
+    }
+    if (sana < 0) sana = ds.indexOf(Math.max(...ds));
+    if (izoh < 0 && Math.max(...ts) > 0) izoh = ts.indexOf(Math.max(...ts));
+    const pul = []; ns.forEach((x, i) => { if (i !== sana && x > 0) pul.push(i); });
+    if (kirim < 0 && chiqim < 0) { kirim = pul[0] != null ? pul[0] : -1; chiqim = pul[1] != null ? pul[1] : -1; }
+  }
+  return { sana, izoh, kirim, chiqim };
+}
+function bankOqish(qatorlar) {
+  const U = bankUstunlar(qatorlar); const out = [];
+  if (U.sana < 0) return { satrlar: out, U };
+  for (const r of qatorlar) {
+    const dt = bankSana(r[U.sana]); if (!dt) continue;
+    const k = U.kirim >= 0 ? bankSon(r[U.kirim]) : NaN, c = U.chiqim >= 0 ? bankSon(r[U.chiqim]) : NaN;
+    let yon = '', summa = 0;
+    if (U.kirim >= 0 && U.chiqim >= 0) { if (k > 0) { yon = 'in'; summa = k; } else if (c > 0) { yon = 'out'; summa = c; } else continue; }
+    else { const v = isNaN(k) ? c : k; if (isNaN(v) || v === 0) continue; yon = v < 0 ? 'out' : 'in'; summa = Math.abs(v); }
+    out.push({ date: dt, desc: String(U.izoh >= 0 ? (r[U.izoh] || '') : '').slice(0, 160), sum: summa, dir: yon });
+  }
+  return { satrlar: out, U };
+}
+// Panelga bank harakatlarini yuboradi (kind: bank)
+async function bankPanelga(korxona, satrlar) {
+  if (!buxBor() || !satrlar.length) return 0;
+  const ts = Date.now();
+  const qator = satrlar.map((b) => {
+    const id = buxId(korxona + '|' + b.date + '|' + b.desc + '|' + b.sum + '|' + b.dir);
+    return { co: korxona, kind: 'bank', id, deleted: false, ts, data: { id, date: b.date, desc: b.desc, sum: b.sum, dir: b.dir } };
+  });
+  return buxYubor(qator);
+}
+// Papkadagi yangi ko'chirma fayllarini o'qiydi
+async function bankTekshir() {
+  try {
+    const dir = cfg.bankPapka, co = (cfg.bankKorxona || '').trim();
+    if (!dir || !co || !buxBor()) return;
+    if (!fs.existsSync(dir)) { if (!cfg.bankOgoh) { cfg.bankOgoh = 1; saqla(); log('Bank papkasi topilmadi: ' + dir); } return; }
+    cfg.bankOgoh = 0;
+    cfg.bankFayl = cfg.bankFayl || {};
+    const fayllar = fs.readdirSync(dir).filter((x) => /\.(xlsx|csv|txt)$/i.test(x)).slice(0, 200);
+    for (const nom of fayllar) {
+      const yoli = path.join(dir, nom);
+      let st; try { st = fs.statSync(yoli); } catch (_) { continue; }
+      const belgi = String(Math.round(st.mtimeMs)) + ':' + st.size;
+      if (cfg.bankFayl[nom] === belgi) continue;
+      let qatorlar = [];
+      try {
+        const buf = fs.readFileSync(yoli);
+        if (/\.xlsx$/i.test(nom)) qatorlar = xlsxQatorlar(buf);
+        else { let t = buf.toString('utf8'); if (/\ufffd/.test(t)) t = buf.toString('latin1'); qatorlar = csvQatorlar(t); }
+      } catch (e) { cfg.bankFayl[nom] = belgi; saqla(); log('Bank fayli o\'qilmadi (' + nom + '): ' + (e && e.message || e)); continue; }
+      const r = bankOqish(qatorlar);
+      cfg.bankFayl[nom] = belgi; saqla();
+      if (!r.satrlar.length) { log('Bank fayli: ' + nom + ' — harakat topilmadi (ustunlar tanilmadi)'); await botYubor('🏦 ' + nom + ' o\'qildi, lekin harakat topilmadi. Ko\'chirmani boshqa ko\'rinishda saqlab ko\'ring.'); continue; }
+      let yub = 0;
+      try { yub = await bankPanelga(co, r.satrlar); }
+      catch (e) { log('Bank harakatlari panelga yuborilmadi: ' + (e && e.message || e)); continue; }
+      const kir = r.satrlar.filter((x) => x.dir === 'in'), chi = r.satrlar.filter((x) => x.dir === 'out');
+      const jam = (a) => a.reduce((t, x) => t + x.sum, 0);
+      log('🏦 ' + nom + ': ' + yub + ' ta harakat panelga yuborildi (' + co + ')');
+      await botYubor('🏦 Bank ko\'chirmasi o\'qildi — ' + co + '\nFayl: ' + nom + '\nKirim: ' + kir.length + ' ta · ' + botPul(jam(kir)) + '\nChiqim: ' + chi.length + ' ta · ' + botPul(jam(chi)) + '\nPanelning «Bank» bo\'limida ko\'rinadi.');
+    }
+    const bor = new Set(fayllar);
+    for (const k of Object.keys(cfg.bankFayl)) if (!bor.has(k)) delete cfg.bankFayl[k];
+    saqla();
+  } catch (e) { log('Bank papkasi: ' + (e && e.message || e)); }
+}
+// ---------- Didox: ertalabki yig'ma xabar ----------
+function didoxBugunSana() { const d = new Date(); const p = (x) => String(x).padStart(2, '0'); return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear(); }
+function didoxKunlikMatn() {
+  const bugun = didoxBugunSana();
+  const dd = cfg.firmalar.filter((f) => f.platforma === 'didox');
+  if (!dd.length) return '';
+  const q = []; let jk = 0, jc = 0, ji = 0, sk = 0, sc = 0;
+  for (const f of dd) {
+    const kir = ((cfg.didoxOxirgi || {})[f.id] || []).filter((h) => String(h.sana || '').includes(bugun));
+    const chi = ((cfg.didoxChiq || {})[f.id] || []).filter((h) => String(h.sana || '').includes(bugun));
+    const im = ((cfg.didoxImzo || {})[f.id] || []).length;
+    const s1 = kir.reduce((a, h) => a + botSon(h.summa), 0);
+    const s2 = chi.reduce((a, h) => a + botSon(h.summa), 0);
+    jk += kir.length; jc += chi.length; ji += im; sk += s1; sc += s2;
+    if (!kir.length && !chi.length && !im) continue;
+    q.push('• ' + (f.nom || f.id) + ': kirim ' + kir.length + (s1 ? ' (' + botPul(s1) + ')' : '') +
+      ' · chiqim ' + chi.length + (s2 ? ' (' + botPul(s2) + ')' : '') + (im ? ' · imzo kutmoqda ' + im : ''));
+  }
+  return '📅 Didox — kunlik yig\'ma (' + bugun + ')\n' +
+    'Kirim: ' + jk + ' ta' + (sk ? ' · ' + botPul(sk) : '') + '\n' +
+    'Chiqim: ' + jc + ' ta' + (sc ? ' · ' + botPul(sc) : '') + '\n' +
+    'Imzo kutmoqda: ' + ji + ' ta\n' + (q.length ? '\n' + q.join('\n') : '\nBugun yangi hujjat yo\'q.');
+}
+// Belgilangan vaqtdan keyin kuniga bir marta yuboriladi (kompyuter o'chiq bo'lsa — yoqilgach)
+async function didoxKunlikTekshir() {
+  try {
+    if (cfg.kunlikYoq) return;
+    if (!botToken() || !cfg.botChat) return;
+    const vaqt = /^\d{2}:\d{2}$/.test(cfg.kunlikVaqt || '') ? cfg.kunlikVaqt : '08:30';
+    const d = new Date(); const p = (x) => String(x).padStart(2, '0');
+    const kod = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    if (cfg.kunlikOxirgi === kod) return;
+    if (p(d.getHours()) + ':' + p(d.getMinutes()) < vaqt) return;
+    const m = didoxKunlikMatn(); if (!m) return;
+    cfg.kunlikOxirgi = kod; saqla();
+    if (await botYubor(m)) log('Didox kunlik yig\'ma xabari yuborildi');
+  } catch (e) { log('Kunlik yig\'ma: ' + (e && e.message || e)); }
+}
+async function buxUrin(f, hujjatlar, tovarlar) {
+  if (!buxBor()) return;
+  try { await buxDidox(f, hujjatlar, tovarlar); }
+  catch (e) { log((f.nom || f.id) + ': Buxgalter paneliga yuborilmadi — ' + (e && e.message || e)); }
+}
 // Didox: yangi kiruvchi hujjatlar haqida Telegram xabari. Har hujjat bir marta aytiladi; birinchi yig'ishda faqat ro'yxat saqlanadi.
 async function didoxXabar(f, hujjatlar, w) {
   cfg.didox = cfg.didox || {};
@@ -424,13 +704,16 @@ async function didoxXabar(f, hujjatlar, w) {
   const yangi = kir.filter((h) => !korilgan.has(kalit(h)));
   for (const h of kir) korilgan.add(kalit(h));
   cfg.didox[f.id] = [...korilgan].slice(-800);
-  cfg.didoxOxirgi = cfg.didoxOxirgi || {}; cfg.didoxOxirgi[f.id] = kir.slice(0, 60); cfg.didoxVaqt = Date.now();
+  cfg.didoxOxirgi = cfg.didoxOxirgi || {}; cfg.didoxOxirgi[f.id] = kir.slice(0, 60);
+  cfg.didoxChiq = cfg.didoxChiq || {}; cfg.didoxChiq[f.id] = hujjatlar.filter((h) => h && h.tur && !h.kiruvchi).slice(0, 60);
+  cfg.didoxVaqt = Date.now();
   saqla();
-  if (birinchi) { log((f.nom || f.id) + ': Didox — ' + kir.length + ' ta kiruvchi hujjat ro\'yxatga olindi (birinchi marta, xabar yuborilmadi)'); return; }
-  if (!yangi.length) { log((f.nom || f.id) + ': Didox — yangi hujjat yo\'q'); return; }
+  if (birinchi) { log((f.nom || f.id) + ': Didox — ' + kir.length + ' ta kiruvchi hujjat ro\'yxatga olindi (birinchi marta, xabar yuborilmadi)'); await buxUrin(f, hujjatlar, []); return; }
+  if (!yangi.length) { log((f.nom || f.id) + ': Didox — yangi hujjat yo\'q'); await buxUrin(f, hujjatlar, []); return; }
   log((f.nom || f.id) + ': Didox — ' + yangi.length + ' ta YANGI kiruvchi hujjat');
-  let fayl = '';
-  if (w) { const tv = await didoxTovarlar(f, w, yangi); fayl = didoxCsv(f, tv); if (fayl) log((f.nom || f.id) + ': ' + tv.length + ' ta tovar jadvalga yozildi — ' + fayl); }
+  let fayl = '', tv = [];
+  if (w) { tv = await didoxTovarlar(f, w, yangi); fayl = didoxCsv(f, tv); if (fayl) log((f.nom || f.id) + ': ' + tv.length + ' ta tovar jadvalga yozildi — ' + fayl); }
+  await buxUrin(f, hujjatlar, tv);
   const q = yangi.slice(0, 25).map((h) => '• ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
   let matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
   if (fayl) matn += '\n\n📄 Tovarlar jadvali: ' + fayl;
@@ -950,6 +1233,24 @@ ipcMain.handle('ochir', async (_e, id) => {
 });
 ipcMain.handle('sayt', () => { saytgaUlash(); });
 // Didox boti tokeni (faqat shu kompyuterda, shifrlangan)
+ipcMain.handle('bankpapka', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Bank ko\'chirmasi tushadigan papkani tanlang', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  cfg.bankPapka = r.filePaths[0]; cfg.bankFayl = {}; saqla(); holatYubor();
+  log('Bank papkasi tanlandi: ' + cfg.bankPapka);
+  setTimeout(bankTekshir, 1500);
+  return { ok: true, papka: cfg.bankPapka };
+});
+ipcMain.handle('bux', (_e, o) => {
+  if (!o) { delete cfg.bux; delete cfg.buxPw; buxSess = null; saqla(); holatYubor(); log('Buxgalter paneli ulanishi o\'chirildi'); return { ok: true }; }
+  const url = String(o.url || '').trim().replace(/\/+$/, ''), key = String(o.key || '').replace(/\s+/g, ''), email = String(o.email || '').trim(), parol = String(o.parol || '');
+  if (!/^https:\/\//.test(url) || !key || !email || !parol) return { xato: 'URL, kalit, email va parolni to\'ldiring' };
+  if (!safeStorage.isEncryptionAvailable()) return { xato: 'Windows shifrlash mavjud emas — parol saqlanmadi' };
+  try { cfg.buxPw = safeStorage.encryptString(parol).toString('base64'); } catch (e) { return { xato: e.message }; }
+  cfg.bux = { url, key, email }; buxSess = null; saqla(); holatYubor();
+  log('Buxgalter paneli ulandi — Didox hujjatlari shu panelga yuboriladi');
+  return { ok: true };
+});
 ipcMain.handle('bot', (_e, token) => {
   if (!token) { delete cfg.botToken; delete cfg.botChat; delete cfg.botOffset; saqla(); holatYubor(); log('🤖 Bot tokeni o\'chirildi'); return { ok: true }; }
   try { cfg.botToken = safeStorage.encryptString(String(token).trim()).toString('base64'); } catch (e) { return { xato: e.message }; }
@@ -982,6 +1283,10 @@ ipcMain.handle('sozla', (_e, o) => {
   if (o.akVaqt != null && /^\d{1,2}:\d{2}$/.test(o.akVaqt)) cfg.akVaqt = o.akVaqt;
   if (o.akKun != null) cfg.akKun = Math.max(5, Math.min(90, +o.akKun || 10));
   if (o.akMass != null) cfg.akMass = !!o.akMass;
+  if (o.kunlikYoq != null) cfg.kunlikYoq = !!o.kunlikYoq;
+  if (o.bankKorxona != null) cfg.bankKorxona = String(o.bankKorxona).slice(0, 60);
+  if (o.bankYoq != null) { cfg.bankYoq = !!o.bankYoq; if (cfg.bankYoq) { cfg.bankPapka = ''; cfg.bankFayl = {}; } }
+  if (o.kunlikVaqt != null && /^\d{2}:\d{2}$/.test(o.kunlikVaqt)) cfg.kunlikVaqt = o.kunlikVaqt;
   if (o.autostart != null) { cfg.autostart = !!o.autostart; try { app.setLoginItemSettings({ openAtLogin: cfg.autostart }); } catch (_) { /* */ } }
   saqla(); rejala();
 });
@@ -1010,9 +1315,18 @@ else {
         autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true;
         autoUpdater.on('update-available', (i) => log('🆕 Yangi versiya topildi: ' + i.version + ' — yuklanmoqda…'));
         autoUpdater.on('update-downloaded', (i) => {
-          log('✅ ' + i.version + ' yuklandi — dastur qayta ochilganda o\'rnatiladi');
+          log('✅ ' + i.version + ' yuklandi');
           if (yangilaQol) { log('♻️ Yangi versiya o\'rnatilmoqda, dastur qayta ochiladi…'); app.isQuitting = true; setTimeout(() => autoUpdater.quitAndInstall(false, true), 800); return; }
-          bildir('AL-BIRJACHIM Ishchi', 'Yangi versiya ' + i.version + ' tayyor — dasturni yopib qayta oching');
+          if (cfg.avtoYangi === false) { bildir('AL-BIRJACHIM Ishchi', 'Yangi versiya ' + i.version + ' tayyor — dasturni yopib qayta oching'); return; }
+          // O'zi o'rnatadi: ish ketayotgan bo'lsa, tugashini kutadi
+          let urin = 0;
+          const ornat = () => {
+            if (ishlayapti || akIsh) { if (++urin < 180) { setTimeout(ornat, 60e3); return; } }
+            log('♻️ ' + i.version + ' o\'zi o\'rnatilmoqda, dastur qayta ochiladi…');
+            app.isQuitting = true; setTimeout(() => autoUpdater.quitAndInstall(false, true), 800);
+          };
+          bildir('AL-BIRJACHIM Ishchi', 'Yangi versiya ' + i.version + ' o\'rnatilmoqda');
+          setTimeout(ornat, 20e3);
         });
         autoUpdater.on('update-not-available', () => { if (yangilaQol) { log('✔ Eng yangi versiya o\'rnatilgan: ' + app.getVersion()); yangilaQol = false; } });
         autoUpdater.on('error', (e) => log('Yangilash: ' + String(e && e.message || e).slice(0, 120)));
@@ -1021,6 +1335,8 @@ else {
       } catch (e) { log('Yangilash sozlanmadi: ' + e.message); }
     }
     setInterval(botNavbat, 45e3); setTimeout(botNavbat, 15e3); // Didox boti buyruqlarini kutadi
+    setInterval(didoxKunlikTekshir, 60e3); setTimeout(didoxKunlikTekshir, 40e3); // kunlik yig'ma xabar
+    setInterval(bankTekshir, 2 * 60e3); setTimeout(bankTekshir, 50e3); // bank papkasini kuzatish
     setTimeout(akTekshir, 3 * 60e3); setInterval(akTekshir, 60e3); // ofertalarni aktiv qilish — kuniga bir marta
     holatYubor();
   });
