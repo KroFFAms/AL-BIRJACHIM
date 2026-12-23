@@ -253,7 +253,7 @@ async function yigish(id) {
   yangila(f, { holat: 'yig\'ilmoqda', bosqich: '' });
   try {
     await ochish(w, p.start);
-    if (!ichkaridami(f, w) && f.platforma === 'xarid' && eimzoParol(f)) { // sessiya tugagan — robot o'zi kirishga urinadi
+    if (!ichkaridami(f, w) && eimzoParol(f)) { // sessiya tugagan — robot o'zi kirishga urinadi (birja ham, didox ham)
       log((f.nom || f.id) + ': sessiya tugagan — robot o\'zi kirmoqda…');
       const tp = parolBoshla(f); try { await kirishUrin(f, w, p.start); } finally { tp(); }
       if (ichkaridami(f, w)) await ochish(w, p.start);
