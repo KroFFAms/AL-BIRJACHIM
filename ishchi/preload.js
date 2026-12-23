@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('ishchi', {
   bot: (token) => ipcRenderer.invoke('bot', token),
   bux: (o) => ipcRenderer.invoke('bux', o),
   bankPapka: () => ipcRenderer.invoke('bankpapka'),
+  zaxPapka: (tur) => ipcRenderer.invoke('zaxpapka', tur),
+  zaxHozir: () => ipcRenderer.invoke('zaxhozir'),
   inn: (id, inn) => ipcRenderer.invoke('inn', id, inn),
   eimzo: (id, parol) => ipcRenderer.invoke('eimzo', id, parol),
   navbat: () => ipcRenderer.invoke('navbat'),

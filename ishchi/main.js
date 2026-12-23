@@ -35,7 +35,7 @@ function log(m) {
 
 let win = null, tray = null, ishlayapti = false, keyingi = 0, taymer = null, akIsh = false, akToxta = false, yangilaQol = false;
 function send(ch, d) { try { if (win && !win.isDestroyed()) win.webContents.send(ch, d); } catch (_) { /* */ } }
-function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, bot: !!cfg.botToken, botChat: !!cfg.botChat, bux: !!(cfg.bux && cfg.bux.url && cfg.buxPw), buxEmail: (cfg.bux || {}).email || '', buxUrl: (cfg.bux || {}).url || '', kunlikYoq: !!cfg.kunlikYoq, kunlikVaqt: cfg.kunlikVaqt || '08:30', bankPapka: cfg.bankPapka || '', bankKorxona: cfg.bankKorxona || '', akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
+function holatYubor() { send('holat', { versiya: app.getVersion(), firmalar: cfg.firmalar, ses: !!cfg.ses, har: cfg.har, avto: cfg.avto, autostart: cfg.autostart, ishlayapti, keyingi, akAvto: cfg.akAvto, akVaqt: cfg.akVaqt, akKun: cfg.akKun, akMass: !!cfg.akMass, bot: !!cfg.botToken, botChat: !!cfg.botChat, bux: !!(cfg.bux && cfg.bux.url && cfg.buxPw), buxEmail: (cfg.bux || {}).email || '', buxUrl: (cfg.bux || {}).url || '', kunlikYoq: !!cfg.kunlikYoq, kunlikVaqt: cfg.kunlikVaqt || '08:30', bankPapka: cfg.bankPapka || '', bankKorxona: cfg.bankKorxona || '', zaxJoy: cfg.zaxJoy || '', zaxManba: cfg.zaxManba || '', zaxVaqt: cfg.zaxVaqt || '22:00', zaxSon: +cfg.zaxSon || 7, zaxYoq: !!cfg.zaxYoq, zaxOxirgi: cfg.zaxOxirgi || '', akOxirgi: cfg.akOxirgi, akIsh, eimzo: Object.keys(cfg.eimzo || {}) }); }
 function firma(id) { return cfg.firmalar.find((f) => f.id === id); }
 function yangila(f, o) { Object.assign(f, o); saqla(); holatYubor(); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -651,6 +651,87 @@ async function bankTekshir() {
     saqla();
   } catch (e) { log('Bank papkasi: ' + (e && e.message || e)); }
 }
+
+// ---------- Zaxira: 1C bazasi, panel ma'lumoti va sozlamalar nusxasi ----------
+function olcham(p) {
+  let n = 0;
+  const yur = (x) => {
+    let st; try { st = fs.statSync(x); } catch (_) { return; }
+    if (st.isDirectory()) { for (const q of fs.readdirSync(x)) yur(path.join(x, q)); } else n += st.size;
+  };
+  yur(p); return n;
+}
+const mb = (n) => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB';
+// Panel ma'lumotini (hamma qatorlar) JSON qilib oladi
+async function panelNusxa() {
+  if (!buxBor()) return null;
+  const c = cfg.bux, at = await buxKirish(), hammasi = [];
+  for (let sahifa = 0; sahifa < 60; sahifa++) {
+    const r = await kutib(net.fetch(c.url + '/rest/v1/rows?select=*&order=ts.asc&limit=1000&offset=' + (sahifa * 1000),
+      { headers: { apikey: c.key, Authorization: 'Bearer ' + at } }), 60e3, 'panel javob bermadi');
+    if (!r.ok) throw new Error('panel xatosi ' + r.status);
+    const q = await r.json();
+    hammasi.push(...q);
+    if (q.length < 1000) break;
+  }
+  return hammasi;
+}
+async function zaxiraQil(qolda) {
+  const joy = cfg.zaxJoy;
+  if (!joy) { if (qolda) log('Zaxira papkasi tanlanmagan'); return ''; }
+  if (!fs.existsSync(joy)) throw new Error('zaxira papkasi topilmadi: ' + joy);
+  const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+  const nom = 'zaxira-' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes());
+  const dir = path.join(joy, nom);
+  fs.mkdirSync(dir, { recursive: true });
+  const hisobot = [];
+  // 1C bazasi
+  if (cfg.zaxManba) {
+    if (!fs.existsSync(cfg.zaxManba)) hisobot.push('1C bazasi topilmadi');
+    else {
+      fs.cpSync(cfg.zaxManba, path.join(dir, '1C'), { recursive: true, force: true });
+      hisobot.push('1C bazasi ' + mb(olcham(path.join(dir, '1C'))));
+    }
+  }
+  // robot sozlamalari
+  try { fs.copyFileSync(CFG_FILE, path.join(dir, 'robot-sozlama.json')); hisobot.push('robot sozlamalari'); } catch (_) { /* */ }
+  // panel ma'lumoti
+  try {
+    const q = await panelNusxa();
+    if (q) { fs.writeFileSync(path.join(dir, 'panel.json'), JSON.stringify(q), 'utf8'); hisobot.push('panel ' + q.length + ' qator'); }
+  } catch (e) { hisobot.push('panel olinmadi (' + String(e && e.message || e).slice(0, 60) + ')'); }
+  // eski nusxalarni tozalash
+  const son = Math.max(2, Math.min(60, +cfg.zaxSon || 7));
+  try {
+    const bor = fs.readdirSync(joy).filter((x) => /^zaxira-\d{4}-\d{2}-\d{2}-\d{4}$/.test(x)).sort();
+    for (const eski of bor.slice(0, Math.max(0, bor.length - son))) {
+      try { fs.rmSync(path.join(joy, eski), { recursive: true, force: true }); } catch (_) { /* */ }
+    }
+  } catch (_) { /* */ }
+  log('💾 Zaxira saqlandi: ' + dir + ' — ' + hisobot.join(', '));
+  return dir + '\n' + hisobot.join('\n');
+}
+async function zaxTekshir(qolda) {
+  try {
+    if (!qolda && (cfg.zaxYoq || !cfg.zaxJoy)) return;
+    const vaqt = /^\d{2}:\d{2}$/.test(cfg.zaxVaqt || '') ? cfg.zaxVaqt : '22:00';
+    const d = new Date(), p2 = (x) => String(x).padStart(2, '0');
+    const kod = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    if (!qolda) {
+      if (cfg.zaxOxirgi === kod) return;
+      if (p2(d.getHours()) + ':' + p2(d.getMinutes()) < vaqt) return;
+      if (ishlayapti || akIsh) return; // ish tugaguncha kutamiz
+    }
+    const nat = await zaxiraQil(qolda);
+    if (!nat) return;
+    cfg.zaxOxirgi = kod; cfg.zaxXato = 0; saqla();
+    await botYubor('💾 Zaxira saqlandi\n' + nat);
+  } catch (e) {
+    cfg.zaxXato = (+cfg.zaxXato || 0) + 1; saqla();
+    log('Zaxira saqlanmadi: ' + (e && e.message || e));
+    if (cfg.zaxXato >= 2) await botYubor('⚠️ Zaxira ' + cfg.zaxXato + ' marta ketma-ket saqlanmadi: ' + String(e && e.message || e).slice(0, 120) + '\nPapka joyidami, diskda joy bormi — tekshiring.');
+  }
+}
 // ---------- Didox: ertalabki yig'ma xabar ----------
 function didoxBugunSana() { const d = new Date(); const p = (x) => String(x).padStart(2, '0'); return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear(); }
 function didoxKunlikMatn() {
@@ -1085,14 +1166,17 @@ function botSavol(matn) {
 const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '✍️ Imzo' }, { text: '⏹ To\'xtat' }]], resize_keyboard: true };
 function botHolat() {
   const q = cfg.firmalar.map((f) => '• ' + (f.nom || f.id) + ' — ' + (f.holat || '') + (f.oxirgi ? ' · oxirgi: ' + new Date(f.oxirgi).toLocaleString('ru-RU') : ''));
-  return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\n' + (q.join('\n') || 'Firma yo\'q') +
-    '\n\nYig\'ish: ' + (ishlayapti ? 'ketyapti' : 'bo\'sh') + ' · Aktiv qilish: ' + (akIsh ? 'ketyapti' : 'bo\'sh');
+  return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\nDastur: ' + app.getVersion() + '\n' + (q.join('\n') || 'Firma yo\'q') +
+    '\n\nYig\'ish: ' + (ishlayapti ? 'ketyapti' : 'bo\'sh') + ' · Aktiv qilish: ' + (akIsh ? 'ketyapti' : 'bo\'sh') +
+    '\nPanel: ' + (buxBor() ? 'ulangan' : 'ulanmagan') + ' · Bank papkasi: ' + (cfg.bankPapka ? 'kuzatilmoqda' : 'yo\'q') +
+    '\nZaxira: ' + (cfg.zaxJoy ? (cfg.zaxOxirgi ? 'oxirgi ' + cfg.zaxOxirgi : 'hali saqlanmagan') : 'sozlanmagan');
 }
 async function botBuyruq(matn) {
   const t = String(matn).toLowerCase().replace(/[^a-z\u0430-\u044f\u0451'\/\s]/gi, ' ').replace(/\s+/g, ' ').trim().replace(/^\//, '');
   if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/imzo — imzo kutayotgan hujjatlar ro\'yxati\n/imzo 1,3 — shu raqamlarni imzolash\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
   if (/^imzo\s*\d/.test(t) || /^\/?imzo\s*\d/.test(t)) { const r = String(matn).replace(/^\/?\s*imzo/i, '').split(/[^0-9]+/).filter(Boolean).map(Number).filter((x) => x > 0); if (!r.length) return botYubor('Raqam yozing, masalan: /imzo 1,3'); botYubor('✍️ Imzolanmoqda: ' + r.join(', ') + ' — tugagach yozaman'); return botYubor(await didoxImzola(r)); }
   if (/imzo/.test(t)) return botYubor(didoxImzoMatn());
+  if (/zaxira|nusxa/.test(t)) { botYubor('💾 Zaxira saqlanmoqda…'); await zaxTekshir(true); return; }
   if (/holat/.test(t)) return botYubor(botHolat());
   if (/to.?xta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
   if (/aktiv/.test(t)) { if (akIsh) return botYubor('Aktiv qilish allaqachon ketyapti'); aktivHammasi(); return botYubor('♻️ Aktiv qilish boshlandi — tugagach yozaman'); }
@@ -1233,6 +1317,14 @@ ipcMain.handle('ochir', async (_e, id) => {
 });
 ipcMain.handle('sayt', () => { saytgaUlash(); });
 // Didox boti tokeni (faqat shu kompyuterda, shifrlangan)
+ipcMain.handle('zaxpapka', async (_e, tur) => {
+  const r = await dialog.showOpenDialog(win, { title: tur === 'manba' ? '1C bazasi turgan papkani tanlang' : 'Zaxira saqlanadigan papkani tanlang', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  if (tur === 'manba') cfg.zaxManba = r.filePaths[0]; else cfg.zaxJoy = r.filePaths[0];
+  saqla(); holatYubor(); log('Zaxira papkasi: ' + r.filePaths[0]);
+  return { ok: true };
+});
+ipcMain.handle('zaxhozir', async () => { await zaxTekshir(true); return { ok: true }; });
 ipcMain.handle('bankpapka', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Bank ko\'chirmasi tushadigan papkani tanlang', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { ok: false };
@@ -1285,6 +1377,9 @@ ipcMain.handle('sozla', (_e, o) => {
   if (o.akMass != null) cfg.akMass = !!o.akMass;
   if (o.kunlikYoq != null) cfg.kunlikYoq = !!o.kunlikYoq;
   if (o.bankKorxona != null) cfg.bankKorxona = String(o.bankKorxona).slice(0, 60);
+  if (o.zaxYoq != null) cfg.zaxYoq = !!o.zaxYoq;
+  if (o.zaxVaqt != null && /^\d{2}:\d{2}$/.test(o.zaxVaqt)) cfg.zaxVaqt = o.zaxVaqt;
+  if (o.zaxSon != null) cfg.zaxSon = Math.max(2, Math.min(60, +o.zaxSon || 7));
   if (o.bankYoq != null) { cfg.bankYoq = !!o.bankYoq; if (cfg.bankYoq) { cfg.bankPapka = ''; cfg.bankFayl = {}; } }
   if (o.kunlikVaqt != null && /^\d{2}:\d{2}$/.test(o.kunlikVaqt)) cfg.kunlikVaqt = o.kunlikVaqt;
   if (o.autostart != null) { cfg.autostart = !!o.autostart; try { app.setLoginItemSettings({ openAtLogin: cfg.autostart }); } catch (_) { /* */ } }
@@ -1337,6 +1432,7 @@ else {
     setInterval(botNavbat, 45e3); setTimeout(botNavbat, 15e3); // Didox boti buyruqlarini kutadi
     setInterval(didoxKunlikTekshir, 60e3); setTimeout(didoxKunlikTekshir, 40e3); // kunlik yig'ma xabar
     setInterval(bankTekshir, 2 * 60e3); setTimeout(bankTekshir, 50e3); // bank papkasini kuzatish
+    setInterval(() => zaxTekshir(false), 5 * 60e3); setTimeout(() => zaxTekshir(false), 3 * 60e3); // kunlik zaxira
     setTimeout(akTekshir, 3 * 60e3); setInterval(akTekshir, 60e3); // ofertalarni aktiv qilish — kuniga bir marta
     holatYubor();
   });
