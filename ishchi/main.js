@@ -563,6 +563,55 @@ async function didoxKor(n) {
     (tv.length ? '\n\nTovarlar:\n' + tv.join('\n') + ((r.tovarlar || []).length > 20 ? '\n… va yana ' + (r.tovarlar.length - 20) + ' ta' : '') : '\n\n(tovarlar jadvali topilmadi)') +
     '\n\nQabul qilish: /imzo ' + n + '   ·   Rad etish: /rad ' + n + ' sabab';
 }
+// Hujjat sahifasining rasmini oladi (oyna ko'rinmasa ham)
+async function didoxSurat(w) {
+  try {
+    const old = w.getBounds();
+    w.setBounds({ x: old.x, y: old.y, width: 1280, height: 1700 });
+    await sleep(1500);
+    const img = await w.webContents.capturePage();
+    try { w.setBounds(old); } catch (_) { /* */ }
+    const png = img && img.toPNG ? img.toPNG() : null;
+    return (png && png.length > 3000) ? png : null;
+  } catch (_) { return null; }
+}
+// Botga hujjatni rasmi bilan ko'rsatadi va «Qabul / Rad» tugmalarini beradi
+async function didoxKorsat(n) {
+  const ro = cfg.didoxImzoRo || [];
+  const h = ro[n - 1];
+  if (!h) return botYubor('Bunday raqam yo\'q. Avval ✍️ Imzo tugmasini bosing.');
+  const f = firma(h.fid);
+  if (!f || !h.havola) return botYubor('Hujjat havolasi yo\'q');
+  const w = firmaOynasi(f, false);
+  let r = { tovarlar: [] }, png = null;
+  try {
+    await ochish(w, h.havola);
+    await sleep(2500);
+    png = await didoxSurat(w);
+    r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 60e3, 'hujjat javob bermadi'));
+  } catch (e) { log('Didox hujjati o\'qilmadi — ' + (e && e.message || e)); }
+  const tv = (r.tovarlar || []).slice(0, 12).map((t, i) => (i + 1) + ') ' + t.nom + ' · ' + t.miqdor + ' ' + t.birlik + ' × ' + t.narx + ' = ' + (t.jami || t.summa));
+  const matn = '📄 ' + n + '. ' + (h.fnom || '') + '\n' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.raqam || '') + ' · ' + (h.sana || '') +
+    '\nKimdan: ' + (r.yetkazib || h.kim || '') + (r.stir ? ' (STIR ' + r.stir + ')' : '') + '\nSumma: ' + (h.summa || '') +
+    (tv.length ? '\n\n' + tv.join('\n') : '');
+  const tug = { inline_keyboard: [[{ text: '✅ Qabul qilish', callback_data: 'q:' + n }, { text: '⛔ Rad etish', callback_data: 'r:' + n }]] };
+  if (png) { const ok = await botRasm(png, matn, tug); if (ok) return true; }
+  return botTugmali(matn, tug);
+}
+// Imzo kutayotgan hujjatlarni tugmalar bilan ro'yxat qilib yuboradi
+async function didoxImzoTugma() {
+  didoxImzoMatn(); // ro'yxatni yangilaydi (cfg.didoxImzoRo)
+  const ro = cfg.didoxImzoRo || [];
+  if (!ro.length) return botYubor('✍️ Imzo kutayotgan hujjat yo\'q.');
+  await botYubor('✍️ Imzo kutmoqda — ' + ro.length + ' ta. Quyidagilardan birini tanlang:');
+  for (let i = 0; i < Math.min(ro.length, 10); i++) {
+    const h = ro[i], n = i + 1;
+    const matn = n + '. ' + h.fnom + '\n' + String(h.tur).replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + '\n' + (h.summa ? h.summa + ' so\'m · ' : '') + (h.raqam || '');
+    await botTugmali(matn, { inline_keyboard: [[{ text: '👁 Ko\'rish', callback_data: 'k:' + n }, { text: '✅ Qabul', callback_data: 'q:' + n }, { text: '⛔ Rad', callback_data: 'r:' + n }]] });
+  }
+  if (ro.length > 10) await botYubor('… yana ' + (ro.length - 10) + ' ta bor. Raqami bo\'yicha: /kor 12, /imzo 12, /rad 12 sabab');
+  return true;
+}
 async function didoxImzola(raqamlar) {
   const ro = cfg.didoxImzoRo || [];
   if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
@@ -1286,6 +1335,29 @@ async function aktivFirmaIch(f) {
 function botToken() {
   try { const b = cfg.botToken; if (!b || !safeStorage.isEncryptionAvailable()) return ''; return safeStorage.decryptString(Buffer.from(b, 'base64')); } catch (_) { return ''; }
 }
+// Telegramga rasm (hujjat ko'rinishi) yuborish
+async function botRasm(png, izoh, tugma) {
+  const tk = botToken(); if (!tk || !cfg.botChat || !png || !png.length) return false;
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(cfg.botChat));
+    fd.append('caption', String(izoh || '').slice(0, 1000));
+    if (tugma) fd.append('reply_markup', JSON.stringify(tugma));
+    fd.append('photo', new Blob([png], { type: 'image/png' }), 'hujjat.png');
+    const r = await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendPhoto', { method: 'POST', body: fd }), 90e3, 'Telegram javob bermadi');
+    const j = await r.json(); if (!(j && j.ok)) log('🤖 Rasm yuborilmadi — ' + ((j && j.description) || 'javob yo\'q'));
+    return !!(j && j.ok);
+  } catch (e) { log('🤖 Rasm yuborilmadi — ' + (e && e.message || e)); return false; }
+}
+// Tugmali xabar (inline tugmalar)
+async function botTugmali(matn, tugma) {
+  const tk = botToken(); if (!tk || !cfg.botChat) return false;
+  try {
+    const r = await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: cfg.botChat, text: String(matn).slice(0, 3900), disable_web_page_preview: true, reply_markup: tugma }) }), 30e3, 'Telegram javob bermadi');
+    const j = await r.json(); return !!(j && j.ok);
+  } catch (_) { return false; }
+}
 async function botYubor(matn) {
   const tk = botToken(); if (!tk || !cfg.botChat) return false;
   try {
@@ -1369,7 +1441,7 @@ async function botBuyruq(matn) {
     return botYubor(await didoxRad(raq, sb));
   }
   if (/^imzo\s*\d/.test(t) || /^\/?imzo\s*\d/.test(t)) { const r = String(matn).replace(/^\/?\s*imzo/i, '').split(/[^0-9]+/).filter(Boolean).map(Number).filter((x) => x > 0); if (!r.length) return botYubor('Raqam yozing, masalan: /imzo 1,3'); botYubor('✍️ Imzolanmoqda: ' + r.join(', ') + ' — tugagach yozaman'); return botYubor(await didoxImzola(r)); }
-  if (/imzo/.test(t)) return botYubor(didoxImzoMatn());
+  if (/imzo/.test(t)) return didoxImzoTugma();
   if (/zaxira|nusxa/.test(t)) { botYubor('💾 Zaxira saqlanmoqda…'); await zaxTekshir(true); return; }
   if (/holat/.test(t)) return botYubor(botHolat());
   if (/to.?xta/.test(t)) { if (akIsh) { akToxta = true; return botYubor('⏹ To\'xtatilmoqda (joriy tovar tugagach)'); } return botYubor('Hozir aktiv qilish ketmayapti'); }
@@ -1388,6 +1460,21 @@ async function botBuyruq(matn) {
   return botYubor('Tushunmadim. Savol berib ko\'ring: «nechta imzo kutyapti», «bugun nima keldi», «summa qancha», «tovarlar fayli qayerda».\n/yordam — buyruqlar ro\'yxati');
 }
 let botBand = false, botXato = false, botTayyor = false;
+// Inline tugma bosilganda
+async function botTugmaBosildi(cb) {
+  const tk = botToken(); if (!tk) return;
+  const dat = String(cb.data || ''); const chat = cb.message && cb.message.chat ? cb.message.chat.id : 0;
+  if (cfg.botChat && String(chat) !== String(cfg.botChat)) return;
+  const javob = async (x) => { try { await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/answerCallbackQuery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callback_query_id: cb.id, text: x || '' }) }), 20e3, 'javob yo\'q'); } catch (_) { /* */ } };
+  const n = Number((dat.match(/\d+/) || [])[0] || 0);
+  log('🤖 Bot tugmasi: ' + dat);
+  if (/^k:/.test(dat)) { await javob('Ochilmoqda…'); await didoxKorsat(n); return; }
+  if (/^q:/.test(dat)) { await javob(); return botTugmali('✅ ' + n + '-hujjat imzolansinmi? Imzolangach ortga qaytarib bo\'lmaydi.', { inline_keyboard: [[{ text: '✅ Ha, imzola', callback_data: 'Q:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
+  if (/^r:/.test(dat)) { await javob(); return botTugmali('⛔ ' + n + '-hujjat rad etilsinmi? (sabab: «Hujjat qabul qilinmadi»)\nBoshqa sabab yozmoqchi bo\'lsangiz: /rad ' + n + ' sabab', { inline_keyboard: [[{ text: '⛔ Ha, rad et', callback_data: 'R:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
+  if (/^Q:/.test(dat)) { await javob('Imzolanmoqda…'); return botYubor(await didoxImzola([n])); }
+  if (/^R:/.test(dat)) { await javob('Rad etilmoqda…'); return botYubor(await didoxRad([n], '')); }
+  await javob('Bekor qilindi');
+}
 async function botNavbat() {
   const tk = botToken(); if (!tk || botBand) return;
   botBand = true;
@@ -1399,6 +1486,7 @@ async function botNavbat() {
     if (!Array.isArray(j.result) || !j.result.length) return;
     for (const u of j.result) {
       cfg.botOffset = u.update_id;
+      if (u.callback_query) { try { await botTugmaBosildi(u.callback_query); } catch (e) { log('Tugma ishlamadi: ' + (e && e.message || e)); } continue; }
       const m = u.message || u.edited_message; if (!m || !m.text || !m.chat) continue;
       if (!cfg.botChat) { cfg.botChat = m.chat.id; saqla(); log('🤖 Bot ulandi — endi buyruqlar shu chatdan qabul qilinadi'); }
       if (String(m.chat.id) !== String(cfg.botChat)) continue; // begona chatdan buyruq olinmaydi
