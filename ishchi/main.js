@@ -564,6 +564,8 @@ const buxId = (s) => crypto.createHash('md5').update(String(s)).digest('hex').sl
 async function buxDidox(f, hujjatlar, tovarlar) {
   if (!buxBor()) return;
   const co = String(f.nom || f.id).slice(0, 60);
+  // korxonaning STIR/PINFL raqami — panel hujjatni qaysi korxonaga qo'shishni shundan biladi
+  const kstir = String(f.inn || '').replace(/\D/g, '') || (String(f.nom || '').match(/(?:^|\D)(\d{9}|\d{14})(?:\D|$)/) || [])[1] || '';
   const kutyapti = new Set((((cfg.didoxImzo || {})[f.id]) || []).map((h) => String(h.raqam || '')).filter(Boolean));
   const ts = Date.now(); const satr = [];
   // Hujjat bo'yicha QQS va QQSsiz summa — tovarlar jadvalidan yig'iladi (ro'yxatda alohida ustun yo'q)
@@ -578,7 +580,7 @@ async function buxDidox(f, hujjatlar, tovarlar) {
     if (!h || !h.tur) continue;
     const m = pul[String(h.raqam || '')] || null;
     satr.push({ co, kind: 'didox', id: buxId(co + '|' + (h.tur || '') + '|' + (h.raqam || '') + '|' + (h.kim || '')), deleted: false, ts,
-      data: { tur: h.tur || '', raqam: h.raqam || '', sana: h.sana || '', kim: h.kim || '', holat: h.holat || '', jami: h.summa || '', summa: m ? m.summa : '', qqs: m ? m.qqs : '', yon: h.kiruvchi ? 'kirim' : 'chiqim', imzo: kutyapti.has(String(h.raqam || '')), havola: h.havola || '' } });
+      data: { tur: h.tur || '', raqam: h.raqam || '', sana: h.sana || '', kim: h.kim || '', holat: h.holat || '', jami: h.summa || '', summa: m ? m.summa : '', qqs: m ? m.qqs : '', yon: h.kiruvchi ? 'kirim' : 'chiqim', kstir, imzo: kutyapti.has(String(h.raqam || '')), havola: h.havola || '' } });
   }
   (tovarlar || []).forEach((t, i) => {
     satr.push({ co, kind: 'dtov', id: buxId(co + '|' + (t.hujjat || '') + '|' + (t.nom || '') + '|' + i), deleted: false, ts,
