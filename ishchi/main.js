@@ -13,7 +13,7 @@ const zlib = require('zlib');
 const BASE = 'https://kroffams.github.io/AL-BIRJACHIM/';
 const PLAT = {
   xarid: { nom: 'xarid.uzex.uz', start: 'https://xarid.uzex.uz/provider/shop/rival-lots/0', host: /(^|\.)xarid\.uzex\.uz$/, ichi: /\/provider\//, js: 'yigish.js', st: '__BIRJA' },
-  didox: { nom: 'didox.uz', start: 'https://didox.uz/documents/new?tab=all&page=1&limit=50', host: /^didox\.uz$/, ichi: /\/documents/, js: 'didox.js', st: '__DIDOX' },
+  didox: { nom: 'didox.uz', start: 'https://didox.uz/documents/new?tab=all&page=1&limit=200', host: /^didox\.uz$/, ichi: /\/documents/, js: 'didox.js', st: '__DIDOX' },
   koop: { nom: 'cooperation.uz', start: 'https://cabinet.cooperation.uz/corporate/provider/e-shop/requests', host: /^cabinet\.cooperation\.uz$/, ichi: /e-shop\/requests/, js: 'koop.js', st: '__KOOP' },
 };
 // Brauzer sifatida ko'rinish (ba'zi saytlar "Electron" ni tanimaydi)
@@ -351,7 +351,14 @@ async function yigish(id) {
     if (S.holat === 'KIRISH_KERAK') { yangila(f, { holat: 'kirish kerak' }); log((f.nom || f.id) + ': kirish kerak'); return; }
     if (S.holat === 'XATO') throw new Error(S.xato || 'noma\'lum xato');
     if (f.platforma === 'didox') { try { await didoxImzoRo(f, w); } catch (_) { /* */ } }
-    if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) { try { await didoxXabar(f, S.hujjatlar, w); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); } }
+    if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) {
+      try { // chiquvchi hujjatlar alohida sahifada turadi — ularni ham qo'shamiz
+        const ch = await didoxChiquvchi(f, w, js);
+        if (ch.length) { S.hujjatlar = S.hujjatlar.concat(ch); log((f.nom || f.id) + ': Didox — ' + ch.length + ' ta chiquvchi hujjat o\'qildi'); }
+      } catch (e) { log((f.nom || f.id) + ': chiquvchi hujjatlar o\'qilmadi — ' + (e && e.message || e)); }
+      try { await didoxXabar(f, S.hujjatlar, w); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); }
+      try { await ochish(w, p.start); } catch (_) { /* */ }
+    }
     const n = S.edokon_soni ?? S.soni ?? (S.natija && S.natija.edokon) ?? '';
     yangila(f, { holat: 'tayyor', oxirgi: new Date().toISOString(), xato: '', bosqich: '' });
     log((f.nom || f.id) + ': yig\'ildi' + (n !== '' ? ' (' + n + ' ta lot)' : ''));
@@ -359,6 +366,21 @@ async function yigish(id) {
     yangila(f, { holat: 'xato', xato: String(e && e.message || e).slice(0, 200), bosqich: '' });
     log((f.nom || f.id) + ': XATO — ' + (e && e.message || e));
   }
+}
+// Didox: chiquvchi (o'zi yuborgan) hujjatlar «Чиқувчи» sahifasida — shu sahifani ham o'qiymiz
+async function didoxChiquvchi(f, w, js) {
+  await ochish(w, 'https://didox.uz/documents/new/outgoing?tab=all&page=1&limit=200');
+  await sleep(2500);
+  await kutib(w.webContents.executeJavaScript('window.__DIDOX=undefined;' + js + '\n;1'), 60e3, 'chiquvchi sahifa javob bermadi');
+  const t0 = Date.now(); let R = null;
+  while (Date.now() - t0 < 4 * 60e3) {
+    await sleep(3000);
+    if (w.isDestroyed()) return [];
+    R = JSON.parse(await kutib(w.webContents.executeJavaScript('JSON.stringify(window.__DIDOX||null)'), 60e3, 'chiquvchi sahifa javob bermadi'));
+    if (R && R.holat && R.holat !== 'ISHLAYAPTI') break;
+  }
+  if (!R || !Array.isArray(R.hujjatlar)) return [];
+  return R.hujjatlar.map((h) => ({ ...h, kiruvchi: false }));
 }
 const DIDOX_TOVAR_JS = `(() => {
   const mat = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
