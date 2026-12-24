@@ -163,6 +163,24 @@ async function __kalitTanla(nom, inn) {
   if (!btn) return 'TUGMA_YOQ';
   btn.click(); return 'OK: ' + b.qisqa + ' (' + (m === 'inn' ? 'INN bo\'yicha, ' : '') + 'sertifikat ' + b.ser + ', amal muddati ' + String(b.sana).replace(/(\d{4})(\d{2})(\d{2})/, '$3.$2.$1') + ' gacha; ' + K.size + ' ta kalitdan)';
 }
+// Didox: kalit bilan kirgandan keyin «Тизимга кириш — корхоналардан бирини танланг» oynasi chiqadi
+async function __didoxKorxona(inn) {
+  const sl = (ms) => new Promise((r) => setTimeout(r, ms)); const vis = (e) => e && e.offsetParent !== null;
+  const matn = (document.body.innerText || '');
+  if (!/корхоналардан бирини танланг|Тизимга кириш|выберите одну из организаций|Компании/i.test(matn)) return 'YOQ';
+  const d = String(inn || '').replace(/\D/g, '');
+  const qator = [...document.querySelectorAll('label,li,div,tr')].filter((e) => vis(e) && e.querySelector('input[type=radio]') && e.innerText.replace(/\s/g, '').length < 300);
+  if (!qator.length) return 'QATOR_YOQ';
+  let el = d ? qator.find((e) => e.innerText.replace(/\s/g, '').includes(d)) : null;
+  if (!el) el = qator.find((e) => e.querySelector('input[type=radio]:checked')) || qator[0];
+  const nat = el.innerText.replace(/\s+/g, ' ').trim().slice(0, 70);
+  const r = el.querySelector('input[type=radio]');
+  if (r && !r.checked) { r.click(); await sl(700); }
+  let b = null;
+  for (let i = 0; i < 12 && !b; i++) { b = [...document.querySelectorAll('button,a')].find((x) => vis(x) && !x.disabled && /^(Кириш|Kirish|Войти|Вход|Login)$/i.test(x.innerText.trim())); if (!b) await sl(400); }
+  if (!b) return 'TUGMA_YOQ: ' + nat;
+  b.click(); return 'OK: ' + nat;
+}
 // Parol kiritilgach sayt «Выбор роли» oynasini chiqaradi — robot «Поставщик» (yetkazib beruvchi) rolini, INN bo'yicha tashkilotni tanlaydi
 async function __rolTanla(inn) {
   const sl = (ms) => new Promise((r) => setTimeout(r, ms)); const vis = (e) => e && e.offsetParent !== null;
@@ -213,6 +231,14 @@ async function kirishUrin(f, w, start) {
   for (let i = 0; i < 60 && !w.isDestroyed(); i++) {
     await sleep(2000);
     if (ichkaridami(f, w)) return true;
+    if (f.platforma === 'didox') { // Didox: «korxonani tanlang» oynasi chiqsa — INN bo'yicha tanlab «Кириш» bosiladi
+      try {
+        const di = String(f.inn || '').replace(/\D/g, '') || (String(f.nom || '').match(/(?:^|\D)(\d{14}|\d{9})(?:\D|$)/) || [])[1] || '';
+        const dr = String(await kutib(w.webContents.executeJavaScript('(' + __didoxKorxona.toString() + ')(' + JSON.stringify(di) + ')'), 60e3, 'korxona tanlash javob bermadi'));
+        if (/^OK/.test(dr)) log((f.nom || f.id) + ': 🏢 korxona tanlandi — ' + dr.slice(4, 160));
+        else if (dr !== 'YOQ') log((f.nom || f.id) + ': korxona tanlanmadi (' + dr.slice(0, 120) + ')');
+      } catch (_) { /* */ }
+    }
     if (!rol && kirishSahifasimi(w)) { // «Выбор роли» oynasi chiqqan bo'lsa — «Поставщик» tanlanadi
       try {
         const rr = String(await kutib(w.webContents.executeJavaScript('(' + __rolTanla.toString() + ')(' + JSON.stringify(f.inn || '') + ')'), 60e3, 'rol oynasi javob bermadi'));
@@ -457,6 +483,10 @@ async function buxKirish() {
 }
 async function buxYubor(satrlar) {
   if (!buxBor() || !satrlar.length) return 0;
+  // Bir xil (co,kind,id) qatorlar bo'lsa — bazaga yuborishda xato beradi, shuning uchun takrorlarni olib tashlaymiz
+  const xar = new Map();
+  for (const q of satrlar) xar.set(q.co + '|' + q.kind + '|' + q.id, q);
+  satrlar = [...xar.values()];
   const c = cfg.bux; const at = await buxKirish(); let n = 0;
   for (let i = 0; i < satrlar.length; i += 200) {
     const qism = satrlar.slice(i, i + 200);
