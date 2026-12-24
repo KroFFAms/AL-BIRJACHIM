@@ -167,17 +167,23 @@ async function __kalitTanla(nom, inn) {
 async function __didoxKorxona(inn) {
   const sl = (ms) => new Promise((r) => setTimeout(r, ms)); const vis = (e) => e && e.offsetParent !== null;
   const matn = (document.body.innerText || '');
-  if (!/корхоналардан бирини танланг|Тизимга кириш|выберите одну из организаций|Компании/i.test(matn)) return 'YOQ';
+  // Faqat «korxonalardan birini tanlang» oynasida ishlaymiz (oddiy kirish sahifasida emas)
+  if (!/корхоналардан бирини танланг|одну из организаций|выберите организацию/i.test(matn)) return 'YOQ';
   const d = String(inn || '').replace(/\D/g, '');
-  const qator = [...document.querySelectorAll('label,li,div,tr')].filter((e) => vis(e) && e.querySelector('input[type=radio]') && e.innerText.replace(/\s/g, '').length < 300);
-  if (!qator.length) return 'QATOR_YOQ';
-  let el = d ? qator.find((e) => e.innerText.replace(/\s/g, '').includes(d)) : null;
-  if (!el) el = qator.find((e) => e.querySelector('input[type=radio]:checked')) || qator[0];
+  const blok = [...document.querySelectorAll('label,li,tr,button,div')].filter((e) => {
+    if (!vis(e)) return false;
+    const t = e.innerText || ''; if (!t || t.length > 300) return false;
+    return /\d{9}|\d{14}/.test(t.replace(/\s/g, ''));
+  }).sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+  if (!blok.length) return 'QATOR_YOQ';
+  let el = d ? blok.find((e) => e.innerText.replace(/\s/g, '').includes(d)) : null;
+  if (!el) el = blok.find((e) => e.querySelector('input[type=radio],[class*=radio],[role=radio]')) || blok[0];
   const nat = el.innerText.replace(/\s+/g, ' ').trim().slice(0, 70);
   const r = el.querySelector('input[type=radio]');
-  if (r && !r.checked) { r.click(); await sl(700); }
+  if (r) { if (!r.checked) r.click(); } else el.click();
+  await sl(800);
   let b = null;
-  for (let i = 0; i < 12 && !b; i++) { b = [...document.querySelectorAll('button,a')].find((x) => vis(x) && !x.disabled && /^(Кириш|Kirish|Войти|Вход|Login)$/i.test(x.innerText.trim())); if (!b) await sl(400); }
+  for (let i = 0; i < 12 && !b; i++) { b = [...document.querySelectorAll('button,a')].find((x) => vis(x) && !x.disabled && /^(Кириш|Kirish|Войти|Вход|Login)$/i.test((x.innerText || '').trim())); if (!b) await sl(400); }
   if (!b) return 'TUGMA_YOQ: ' + nat;
   b.click(); return 'OK: ' + nat;
 }
@@ -227,7 +233,7 @@ async function kirishUrin(f, w, start) {
   if (ichkaridami(f, w)) return true;
   const r = await avtoKirish(f, w);
   if (!/^OK/.test(r)) return false;
-  let rol = false;
+  let rol = false, dxOxirgi = '';
   for (let i = 0; i < 60 && !w.isDestroyed(); i++) {
     await sleep(2000);
     if (ichkaridami(f, w)) return true;
@@ -235,8 +241,8 @@ async function kirishUrin(f, w, start) {
       try {
         const di = String(f.inn || '').replace(/\D/g, '') || (String(f.nom || '').match(/(?:^|\D)(\d{14}|\d{9})(?:\D|$)/) || [])[1] || '';
         const dr = String(await kutib(w.webContents.executeJavaScript('(' + __didoxKorxona.toString() + ')(' + JSON.stringify(di) + ')'), 60e3, 'korxona tanlash javob bermadi'));
-        if (/^OK/.test(dr)) log((f.nom || f.id) + ': 🏢 korxona tanlandi — ' + dr.slice(4, 160));
-        else if (dr !== 'YOQ') log((f.nom || f.id) + ': korxona tanlanmadi (' + dr.slice(0, 120) + ')');
+        if (/^OK/.test(dr)) { if (dxOxirgi !== dr) log((f.nom || f.id) + ': 🏢 korxona tanlandi — ' + dr.slice(4, 160)); dxOxirgi = dr; }
+        else if (dr !== 'YOQ' && dxOxirgi !== dr) { log((f.nom || f.id) + ': korxona tanlanmadi (' + dr.slice(0, 120) + ')'); dxOxirgi = dr; }
       } catch (_) { /* */ }
     }
     if (!rol && kirishSahifasimi(w)) { // «Выбор роли» oynasi chiqqan bo'lsa — «Поставщик» tanlanadi
