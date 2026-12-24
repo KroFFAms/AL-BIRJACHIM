@@ -194,8 +194,10 @@ async function avtoKirish(f, w) {
   // Kalitni robot o'zi tanlaydi (sozlamada avtoKirish:false qilinsa — o'chadi: xodim kalitni tanlaydi, parolni robot yozadi).
   if (cfg.avtoKirish === false || !eimzoParol(f) || !kirishSahifasimi(w)) return 'yoq';
   const nom = kalit(f.nom || '');
-  if (!nom && !f.inn) return 'nom yoq';
-  const js = '(' + __kalitTanla.toString() + ')(' + JSON.stringify(nom) + ',' + JSON.stringify(f.inn || '') + ')';
+  // INN kiritilmagan bo'lsa — firma nomidagi STIR (9 raqam) yoki PINFL (14 raqam) o'zi olinadi
+  const inn = String(f.inn || '').replace(/\D/g, '') || (String(f.nom || '').match(/(?:^|\D)(\d{14}|\d{9})(?:\D|$)/) || [])[1] || '';
+  if (!nom && !inn) return 'nom yoq';
+  const js = '(' + __kalitTanla.toString() + ')(' + JSON.stringify(nom) + ',' + JSON.stringify(inn) + ')';
   let r = '';
   try { r = String(await kutib(w.webContents.executeJavaScript(js), 240e3, 'kalit tanlash javob bermadi')); } catch (e) { r = 'XATO: ' + e.message; }
   if (/^OK/.test(r)) log((f.nom || f.id) + ': 🤖 kalit tanlandi, kirilmoqda — ' + r.slice(4, 520));
