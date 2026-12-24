@@ -1,7 +1,7 @@
 {
   "name": "al-birjachim-ishchi",
   "productName": "AL-BIRJACHIM Ishchi",
-  "version": "0.4.37",
+  "version": "0.4.38",
   "description": "AL-BIRJACHIM ishchi dasturi: firmalar kabinetlaridan lotlarni yig'adi",
   "main": "main.js",
   "author": "KROFF",
@@ -19,10 +19,29 @@
   },
   "build": {
     "appId": "uz.kroff.birjachim.ishchi",
-    "publish": [{ "provider": "github", "owner": "KroFFAms", "repo": "AL-BIRJACHIM" }],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "KroFFAms",
+        "repo": "AL-BIRJACHIM"
+      }
+    ],
     "productName": "AL-BIRJACHIM Ishchi",
-    "files": ["main.js", "preload.js", "ui/**"],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "files": [
+      "main.js",
+      "preload.js",
+      "ui/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

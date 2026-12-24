@@ -129,7 +129,11 @@ async function __kalitTanla(nom, inn) {
   const K = new Map();
   const yig = () => {
     for (const o of document.querySelectorAll('.ant-select-item-option')) {
-      const t = o.textContent.replace(/\s+/g, ' ').trim(); const ser = (t.match(/сертификата:\s*([0-9A-Fa-f]+)/) || [])[1]; if (!ser || K.has(ser)) continue;
+      const t = o.textContent.replace(/\s+/g, ' ').trim();
+      // sertifikat raqami yozilmagan bo'lsa ham kalitni yo'qotmaymiz — matnning o'zi belgi bo'ladi
+      let ser = (t.match(/сертификата:\s*([0-9A-Fa-f]+)/) || [])[1];
+      if (!ser) { if (!/ИНН|ПИНФЛ/i.test(t) || t.length < 10) continue; ser = 'T' + t.slice(0, 60); }
+      if (K.has(ser)) continue;
       const org = norm((t.match(/Организация:(.*?)Тип:/) || [])[1] || '');
       const ism = norm(t.replace(/^(?:Срок ЭЦП ключа истек\s*)?\d+\s*/, '').split(/ИНН:|ПИНФЛ:/)[0]);
       const tug = t.match(/-\s*(\d{2})\.(\d{2})\.(\d{4})/); const sana = tug ? +(tug[3] + tug[2] + tug[1]) : 0;
@@ -143,6 +147,14 @@ async function __kalitTanla(nom, inn) {
   const oqi = async () => { yig(); if (vp) for (let y = 0; y < 30000; y += 100) { vp.scrollTop = y; vp.dispatchEvent(new Event('scroll')); await sl(90); yig(); if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 2) break; } };
   // Ro'yxat bo'sh bo'lsa — E-IMZO hali kalitlarni bermagan: uzoqroq kutamiz (60 soniyagacha)
   for (let u = 0, oldin = -1; u < 24; u++) { await oqi(); if (K.size && K.size === oldin) break; oldin = K.size; await sl(K.size ? 1200 : 2500); }
+  // Ro'yxat bo'sh chiqsa — ro'yxatni yopib-ochib yana 2 marta urinamiz (E-IMZO ba'zan kechikib javob beradi)
+  for (let q2 = 0; q2 < 2 && !K.size; q2++) {
+    const sl3 = ns.querySelector('.ant-select-selector') || ns;
+    sl3.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); await sl(600);
+    sl3.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); sl3.click(); await sl(1500);
+    for (let i = 0; i < 20 && !vp; i++) { await sl(300); vp = document.querySelector('.cdk-virtual-scroll-viewport'); }
+    for (let u = 0, oldin = -1; u < 10; u++) { await oqi(); if (K.size && K.size === oldin) break; oldin = K.size; await sl(K.size ? 1200 : 2500); }
+  }
   const yaroqli = [...K.values()].filter((k) => !k.eskirgan && k.yur);
   const teng = (L, m) => L.length > 1 && L[0][m] === L[1][m] && L[0].qisqa !== L[1].qisqa;
   // INN (yoki PINFL) saqlangan bo'lsa — kalit shu raqam bo'yicha olinadi (nom yozilishiga bog'liq emas); bir nechta bo'lsa — yuridik va eng yangisi
@@ -150,7 +162,7 @@ async function __kalitTanla(nom, inn) {
   if (inn && !nomz.length) return 'INN_MOS_YOQ: ' + inn + ' raqamli amaldagi kalit yo\'q (' + K.size + ' ta kalit ko\'rildi)';
   if (!nomz.length) { nomz = yaroqli.filter((k) => k.sOrg >= Math.min(2, q.length)).sort((a, b) => b.sOrg - a.sOrg || b.sana - a.sana); m = 'sOrg'; }
   if (!nomz.length) { nomz = yaroqli.filter((k) => k.yakka && k.sIsm >= 2).sort((a, b) => b.sIsm - a.sIsm || b.sana - a.sana); m = 'sIsm'; }
-  if (!nomz.length) return 'MOS_YOQ (' + K.size + ' ta kalit ko\'rildi)';
+  if (!nomz.length) return 'MOS_YOQ (' + K.size + ' ta kalit ko\'rildi' + (K.size ? '' : ' — E-IMZO ro\'yxati bo\'sh') + ')';
   if (m !== 'inn' && teng(nomz, m)) return 'IKKI_MOS: ' + nomz.slice(0, 3).map((k) => k.qisqa).join(' | ');
   const b = nomz[0]; let el = null;
   for (const y of [b.top, b.top - 150, b.top + 150, b.top - 300, b.top + 300]) {
