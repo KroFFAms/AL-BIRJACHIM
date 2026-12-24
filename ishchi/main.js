@@ -352,10 +352,14 @@ async function yigish(id) {
     if (S.holat === 'XATO') throw new Error(S.xato || 'noma\'lum xato');
     if (f.platforma === 'didox') { try { await didoxImzoRo(f, w); } catch (_) { /* */ } }
     if (f.platforma === 'didox' && Array.isArray(S.hujjatlar)) {
-      try { // chiquvchi hujjatlar alohida sahifada turadi — ularni ham qo'shamiz
-        const ch = await didoxChiquvchi(f, w, js);
+      try { // kiruvchining keyingi sahifalari + chiquvchi hujjatlar (alohida sahifada turadi)
+        if (S.hujjatlar.length >= 200) {
+          const dav = await didoxHammaSahifa(f, w, js, '', null, true);
+          if (dav.length) { S.hujjatlar = S.hujjatlar.concat(dav); log((f.nom || f.id) + ': Didox — yana ' + dav.length + ' ta kiruvchi hujjat (keyingi sahifalar)'); }
+        }
+        const ch = await didoxHammaSahifa(f, w, js, '/outgoing', false, null);
         if (ch.length) { S.hujjatlar = S.hujjatlar.concat(ch); log((f.nom || f.id) + ': Didox — ' + ch.length + ' ta chiquvchi hujjat o\'qildi'); }
-      } catch (e) { log((f.nom || f.id) + ': chiquvchi hujjatlar o\'qilmadi — ' + (e && e.message || e)); }
+      } catch (e) { log((f.nom || f.id) + ': hujjatlarni to\'liq o\'qib bo\'lmadi — ' + (e && e.message || e)); }
       try { await didoxXabar(f, S.hujjatlar, w); } catch (e) { log((f.nom || f.id) + ': Didox xabari — ' + (e && e.message || e)); }
       try { await ochish(w, p.start); } catch (_) { /* */ }
     }
@@ -367,20 +371,30 @@ async function yigish(id) {
     log((f.nom || f.id) + ': XATO — ' + (e && e.message || e));
   }
 }
-// Didox: chiquvchi (o'zi yuborgan) hujjatlar «Чиқувчи» sahifasida — shu sahifani ham o'qiymiz
-async function didoxChiquvchi(f, w, js) {
-  await ochish(w, 'https://didox.uz/documents/new/outgoing?tab=all&page=1&limit=200');
+// Didox: bitta ro'yxat sahifasini o'qiydi (bir sahifada 200 tagacha hujjat)
+async function didoxSahifa(f, w, js, url) {
+  await ochish(w, url);
   await sleep(2500);
-  await kutib(w.webContents.executeJavaScript('window.__DIDOX=undefined;' + js + '\n;1'), 60e3, 'chiquvchi sahifa javob bermadi');
+  await kutib(w.webContents.executeJavaScript('window.__DIDOX=undefined;' + js + '\n;1'), 60e3, 'didox sahifasi javob bermadi');
   const t0 = Date.now(); let R = null;
   while (Date.now() - t0 < 4 * 60e3) {
     await sleep(3000);
     if (w.isDestroyed()) return [];
-    R = JSON.parse(await kutib(w.webContents.executeJavaScript('JSON.stringify(window.__DIDOX||null)'), 60e3, 'chiquvchi sahifa javob bermadi'));
+    R = JSON.parse(await kutib(w.webContents.executeJavaScript('JSON.stringify(window.__DIDOX||null)'), 60e3, 'didox sahifasi javob bermadi'));
     if (R && R.holat && R.holat !== 'ISHLAYAPTI') break;
   }
-  if (!R || !Array.isArray(R.hujjatlar)) return [];
-  return R.hujjatlar.map((h) => ({ ...h, kiruvchi: false }));
+  return (R && Array.isArray(R.hujjatlar)) ? R.hujjatlar : [];
+}
+// Hujjat ko'p bo'lsa — keyingi sahifalar ham o'qiladi (1000 tagacha)
+async function didoxHammaSahifa(f, w, js, yol, kiruvchi, bor) {
+  const out = [];
+  for (let sah = bor === null ? 1 : 2; sah <= 5; sah++) {
+    const h = await didoxSahifa(f, w, js, 'https://didox.uz/documents/new' + yol + '?tab=all&page=' + sah + '&limit=200');
+    if (!h.length) break;
+    for (const x of h) out.push(kiruvchi === null ? x : { ...x, kiruvchi });
+    if (h.length < 200) break;
+  }
+  return out;
 }
 const DIDOX_TOVAR_JS = `(() => {
   const mat = (e) => e.innerText.replace(/\\s+/g, ' ').trim();
