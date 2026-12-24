@@ -99,10 +99,29 @@ async function __kalitTanla(nom, inn) {
     if (!b) return 'TUGMA_YOQ';
     b.click(); return 'OK: ' + nat + ' (didox, INN ' + dinn + ')';
   }
-  let ns = null; for (let i = 0; i < 40 && !ns; i++) { ns = [...document.querySelectorAll('nz-select')].find((n) => vis(n) && /ключ|kalit|key/i.test(n.textContent)); if (!ns) await sl(500); }
-  if (!ns) return 'SELECT_YOQ';
-  const sel = ns.querySelector('.ant-select-selector') || ns; sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); sel.click();
-  let vp = null; for (let i = 0; i < 30 && !vp; i++) { await sl(300); vp = document.querySelector('.cdk-virtual-scroll-viewport'); }
+  // Kalit ro'yxati: avval «ключ» yozuvi bor ro'yxat qidiriladi; topilmasa sahifadagi har qanday ro'yxat sinab ko'riladi
+  const royxatlar = () => {
+    const a = [...document.querySelectorAll('nz-select')].filter((n) => vis(n) && /ключ|kalit|key|сертификат/i.test(n.textContent));
+    const b = [...document.querySelectorAll('nz-select,.ant-select')].filter((n) => vis(n) && !a.includes(n));
+    return a.concat(b);
+  };
+  const ochilganmi = () => [...document.querySelectorAll('.ant-select-item-option')].some((o) => /сертификата:|ИНН|ПИНФЛ/i.test(o.textContent));
+  let ns = null, vp = null;
+  for (let i = 0; i < 80 && !ns; i++) { // sahifa sekin ochilsa ham 80 urinish (~40 soniya) kutamiz
+    for (const n of royxatlar()) {
+      const sl2 = n.querySelector('.ant-select-selector') || n;
+      sl2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); sl2.click();
+      for (let k = 0; k < 10; k++) { await sl(300); if (ochilganmi()) break; }
+      if (ochilganmi()) { ns = n; break; }
+      sl2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); // noto'g'ri ro'yxat — yopamiz
+    }
+    if (!ns) await sl(500);
+  }
+  if (!ns) { // sabab aniq bo'lishi uchun sahifaning holatini qaytaramiz
+    const n1 = document.querySelectorAll('nz-select').length, n2 = document.querySelectorAll('.ant-select').length;
+    return 'SELECT_YOQ | ' + location.host + location.pathname + ' | nz-select:' + n1 + ' ant-select:' + n2 + ' | ' + document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 200);
+  }
+  for (let i = 0; i < 30 && !vp; i++) { await sl(300); vp = document.querySelector('.cdk-virtual-scroll-viewport'); }
   const norm = (s) => String(s).toUpperCase().replace(/["'«»“”‘’ʻʼ`]/g, '').replace(/\s+/g, ' ').trim();
   const q = norm(nom).split(' ').filter((x) => x.length > 2 && !/^\d+$/.test(x));
   inn = String(inn || '').replace(/\D/g, '');
