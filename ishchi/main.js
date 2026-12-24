@@ -495,9 +495,74 @@ function didoxImzoMatn() {
   const q = flat.slice(0, 40).map((h, i) => (i + 1) + '. ' + h.fnom + ' · ' + String(h.tur).replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
   return '✍️ Imzo kutmoqda — ' + flat.length + ' ta\n' + q.join('\n') +
     (flat.length > 40 ? '\n… va yana ' + (flat.length - 40) + ' ta' : '') +
-    '\n\nImzolash uchun yozing: /imzo 1,3,5 — yoki bitta: /imzo 2\nRobot faqat siz yozgan raqamlarni imzolaydi.';
+    '\n\nKo\'rish: /kor 2 — hujjat ichini (tovarlari bilan) ko\'rsatadi\nQabul qilish: /imzo 1,3,5\nRad etish: /rad 2 sabab\nRobot faqat siz yozgan raqamlarni imzolaydi yoki rad etadi.';
 }
 // Faqat foydalanuvchi buyurgan raqamlarni imzolaydi
+// Didox: hujjatni rad etish (sabab yozib, tasdiqlanadi — imzo kabi E-IMZO so'raydi)
+const DIDOX_RAD_JS = (sabab) => `(async () => {
+  const sl = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (e) => e && e.offsetParent !== null;
+  const tug = (re) => [...document.querySelectorAll('button,a')].find((e) => vis(e) && re.test(e.textContent.replace(/\\s+/g, ' ').trim()));
+  let b = null;
+  for (let i = 0; i < 20 && !b; i++) { b = tug(/^(Рад этиш|Рад қилиш|Rad etish|Отклонить|Отказать|Bekor qilish|Бекор қилиш)$/i); if (!b) await sl(500); }
+  if (!b) return 'RAD_TUGMA_YOQ';
+  b.click(); await sl(2500);
+  const ta = [...document.querySelectorAll('textarea,input[type=text]')].find(vis);
+  if (ta) {
+    const d = Object.getOwnPropertyDescriptor(ta.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype, 'value');
+    d.set.call(ta, ${JSON.stringify(sabab)}); ta.dispatchEvent(new Event('input', { bubbles: true })); await sl(600);
+  }
+  const t = tug(/^(Рад этиш|Рад қилиш|Юбориш|Отправить|Подтвердить|Тасдиқлаш|Имзолаш|Подписать|OK|ОК)$/i);
+  if (t) { t.click(); await sl(1500); }
+  return 'BOSILDI';
+})()`;
+async function didoxRad(raqamlar, sabab) {
+  const ro = cfg.didoxImzoRo || [];
+  if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
+  const sb = String(sabab || '').trim() || 'Hujjat qabul qilinmadi';
+  const nat = [];
+  for (const n of raqamlar.slice(0, 10)) {
+    const h = ro[n - 1];
+    if (!h) { nat.push(n + ': ro\'yxatda yo\'q'); continue; }
+    const f = firma(h.fid);
+    if (!f) { nat.push(n + ': firma topilmadi'); continue; }
+    if (!h.havola || !/didox\.uz\/documents\//.test(h.havola)) { nat.push(n + ': havola yo\'q'); continue; }
+    const w = firmaOynasi(f, false);
+    const tp = parolBoshla(f);
+    try {
+      await ochish(w, h.havola);
+      const r = String(await kutib(w.webContents.executeJavaScript(DIDOX_RAD_JS(sb)), 90e3, 'sahifa javob bermadi'));
+      if (r !== 'BOSILDI') { nat.push(n + ': ' + r); break; }
+      let ok = false;
+      for (let i = 0; i < 30 && !ok; i++) {
+        await sleep(2000);
+        try { ok = JSON.parse(await kutib(w.webContents.executeJavaScript('JSON.stringify({i:/РАД ЭТИЛГАН|РАД ҚИЛИНГАН|ОТКЛОНЕН|Rad etilgan/i.test(document.body.innerText)})'), 20e3, 'javob yo\'q')).i; } catch (_) { /* */ }
+      }
+      nat.push(n + '. ' + (h.raqam || '') + ': ' + (ok ? 'rad etildi ⛔' : 'rad etish tasdiqlanmadi ⚠️'));
+      log((f.nom || f.id) + ': Didox rad etish — ' + (h.raqam || '') + ' — ' + (ok ? 'rad etildi' : 'tasdiqlanmadi') + ' (sabab: ' + sb + ')');
+      if (!ok) break;
+    } catch (e) { nat.push(n + ': xato — ' + (e && e.message || e)); break; }
+    finally { tp(); }
+  }
+  return '⛔ Rad etish natijasi (sabab: ' + sb + '):\n' + nat.join('\n');
+}
+// Hujjatni ochib, mazmunini ko'rsatadi (tovarlari bilan)
+async function didoxKor(n) {
+  const ro = cfg.didoxImzoRo || [];
+  const h = ro[n - 1];
+  if (!h) return 'Bunday raqam yo\'q. Avval /imzo yozing.';
+  const f = firma(h.fid);
+  if (!f || !h.havola) return 'Hujjat havolasi yo\'q';
+  const w = firmaOynasi(f, false);
+  let r = { tovarlar: [] };
+  try { await ochish(w, h.havola); r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 60e3, 'hujjat javob bermadi')); } catch (e) { return 'Hujjat o\'qilmadi — ' + (e && e.message || e); }
+  const tv = (r.tovarlar || []).slice(0, 20).map((t, i) => (i + 1) + ') ' + t.nom + ' · ' + t.miqdor + ' ' + t.birlik + ' × ' + t.narx + ' = ' + (t.jami || t.summa));
+  return '📄 ' + (h.fnom || '') + '\n' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.raqam || '') + ' · ' + (h.sana || '') +
+    '\nKimdan: ' + (r.yetkazib || h.kim || '') + (r.stir ? ' (STIR ' + r.stir + ')' : '') +
+    '\nSumma: ' + (h.summa || '') +
+    (tv.length ? '\n\nTovarlar:\n' + tv.join('\n') + ((r.tovarlar || []).length > 20 ? '\n… va yana ' + (r.tovarlar.length - 20) + ' ta' : '') : '\n\n(tovarlar jadvali topilmadi)') +
+    '\n\nQabul qilish: /imzo ' + n + '   ·   Rad etish: /rad ' + n + ' sabab';
+}
 async function didoxImzola(raqamlar) {
   const ro = cfg.didoxImzoRo || [];
   if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
@@ -1280,7 +1345,7 @@ function botSavol(matn) {
   return '';
 }
 // Telegram'dagi doimiy tugmalar — buyruqni yozib o'tirmaslik uchun
-const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '✍️ Imzo' }, { text: '⏹ To\'xtat' }]], resize_keyboard: true };
+const BOT_TUGMA = { keyboard: [[{ text: '📋 Holat' }, { text: '📥 Didox' }], [{ text: '🔄 Yig\'ish' }, { text: '♻️ Aktiv qilish' }], [{ text: '✍️ Imzo' }, { text: '⏹ To\'xtat' }], [{ text: '💾 Zaxira' }, { text: '🏦 Bank' }]], resize_keyboard: true };
 function botHolat() {
   const q = cfg.firmalar.map((f) => '• ' + (f.nom || f.id) + ' — ' + (f.holat || '') + (f.oxirgi ? ' · oxirgi: ' + new Date(f.oxirgi).toLocaleString('ru-RU') : ''));
   return '📋 Holat (' + new Date().toLocaleString('ru-RU') + ')\nDastur: ' + app.getVersion() + '\n' + (q.join('\n') || 'Firma yo\'q') +
@@ -1290,7 +1355,19 @@ function botHolat() {
 }
 async function botBuyruq(matn) {
   const t = String(matn).toLowerCase().replace(/[^a-z\u0430-\u044f\u0451'\/\s]/gi, ' ').replace(/\s+/g, ' ').trim().replace(/^\//, '');
-  if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/imzo — imzo kutayotgan hujjatlar ro\'yxati\n/imzo 1,3 — shu raqamlarni imzolash\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
+  if (/^(start|yordam|help|buyruq)/.test(t)) return botYubor('🤖 Buyruqlar:\n/holat — firmalar holati\n/didox — Didox\'ni hozir tekshir\n/imzo — imzo kutayotgan hujjatlar ro\'yxati\n/imzo 1,3 — shu raqamlarni imzolash (qabul qilish)\n/kor 2 — hujjatni ochib ko\'rsatish (tovarlari bilan)\n/rad 2 sabab — hujjatni rad etish\n/yigish — hamma firmani hozir yig\'\n/aktiv — ofertalarni qayta joyla\n/toxta — ketayotgan ishni to\'xtat');
+  if (/^(kor|ko.r|hujjat|ochib)\s*$/.test(t) || /^(kor|ko.r|hujjat)\s/.test(t)) {
+    const n = Number((String(matn).match(/\d+/) || [])[0] || 0);
+    if (!n) return botYubor('Raqam yozing, masalan: /kor 3');
+    botYubor('📄 Hujjat ochilmoqda…'); return botYubor(await didoxKor(n));
+  }
+  if (/^rad|rad etish/.test(t)) {
+    const raq = (String(matn).match(/\d+/g) || []).map(Number).filter((x) => x > 0);
+    if (!raq.length) return botYubor('Raqam yozing, masalan: /rad 3 sifati mos emas');
+    const sb = String(matn).replace(/^\/?\s*rad/i, '').replace(/[\d,\s]+/, ' ').trim();
+    botYubor('⛔ Rad etilmoqda: ' + raq.join(', ') + ' — tugagach yozaman');
+    return botYubor(await didoxRad(raq, sb));
+  }
   if (/^imzo\s*\d/.test(t) || /^\/?imzo\s*\d/.test(t)) { const r = String(matn).replace(/^\/?\s*imzo/i, '').split(/[^0-9]+/).filter(Boolean).map(Number).filter((x) => x > 0); if (!r.length) return botYubor('Raqam yozing, masalan: /imzo 1,3'); botYubor('✍️ Imzolanmoqda: ' + r.join(', ') + ' — tugagach yozaman'); return botYubor(await didoxImzola(r)); }
   if (/imzo/.test(t)) return botYubor(didoxImzoMatn());
   if (/zaxira|nusxa/.test(t)) { botYubor('💾 Zaxira saqlanmoqda…'); await zaxTekshir(true); return; }
