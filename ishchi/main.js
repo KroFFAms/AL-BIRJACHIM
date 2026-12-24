@@ -107,11 +107,11 @@ async function __kalitTanla(nom, inn) {
   };
   const ochilganmi = () => [...document.querySelectorAll('.ant-select-item-option')].some((o) => /сертификата:|ИНН|ПИНФЛ/i.test(o.textContent));
   let ns = null, vp = null;
-  for (let i = 0; i < 80 && !ns; i++) { // sahifa sekin ochilsa ham 80 urinish (~40 soniya) kutamiz
-    for (const n of royxatlar()) {
+  for (let i = 0; i < 25 && !ns; i++) { // sahifa sekin ochilsa ham ~60 soniya kutamiz
+    for (const n of royxatlar().slice(0, 4)) {
       const sl2 = n.querySelector('.ant-select-selector') || n;
       sl2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); sl2.click();
-      for (let k = 0; k < 10; k++) { await sl(300); if (ochilganmi()) break; }
+      for (let k = 0; k < 4; k++) { await sl(300); if (ochilganmi()) break; }
       if (ochilganmi()) { ns = n; break; }
       sl2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); // noto'g'ri ro'yxat — yopamiz
     }
@@ -197,7 +197,7 @@ async function avtoKirish(f, w) {
   if (!nom && !f.inn) return 'nom yoq';
   const js = '(' + __kalitTanla.toString() + ')(' + JSON.stringify(nom) + ',' + JSON.stringify(f.inn || '') + ')';
   let r = '';
-  try { r = String(await kutib(w.webContents.executeJavaScript(js), 120e3, 'kalit tanlash javob bermadi')); } catch (e) { r = 'XATO: ' + e.message; }
+  try { r = String(await kutib(w.webContents.executeJavaScript(js), 240e3, 'kalit tanlash javob bermadi')); } catch (e) { r = 'XATO: ' + e.message; }
   if (/^OK/.test(r)) log((f.nom || f.id) + ': 🤖 kalit tanlandi, kirilmoqda — ' + r.slice(4, 520));
   else log((f.nom || f.id) + ': avtomatik kirish bo\'lmadi (' + r.slice(0, 160) + ') — qo\'lda kiring');
   return r;
