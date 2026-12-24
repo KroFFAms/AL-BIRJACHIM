@@ -517,13 +517,11 @@ const DIDOX_RAD_JS = (sabab) => `(async () => {
   return 'BOSILDI';
 })()`;
 async function didoxRad(raqamlar, sabab) {
-  const ro = cfg.didoxImzoRo || [];
-  if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
   const sb = String(sabab || '').trim() || 'Hujjat qabul qilinmadi';
   const nat = [];
   for (const n of raqamlar.slice(0, 10)) {
-    const h = ro[n - 1];
-    if (!h) { nat.push(n + ': ro\'yxatda yo\'q'); continue; }
+    const h = hujjatOl(n);
+    if (!h) { nat.push(n + ': hujjat topilmadi — ✍️ Imzo tugmasini bosing'); continue; }
     const f = firma(h.fid);
     if (!f) { nat.push(n + ': firma topilmadi'); continue; }
     if (!h.havola || !/didox\.uz\/documents\//.test(h.havola)) { nat.push(n + ': havola yo\'q'); continue; }
@@ -563,6 +561,24 @@ async function didoxKor(n) {
     (tv.length ? '\n\nTovarlar:\n' + tv.join('\n') + ((r.tovarlar || []).length > 20 ? '\n… va yana ' + (r.tovarlar.length - 20) + ' ta' : '') : '\n\n(tovarlar jadvali topilmadi)') +
     '\n\nQabul qilish: /imzo ' + n + '   ·   Rad etish: /rad ' + n + ' sabab';
 }
+// Har bir hujjatga o'zgarmas belgi beriladi — tugma bosilganda aynan o'sha hujjat olinadi
+// (ro'yxat yangilansa ham raqam adashmaydi)
+function imzoBelgi(h) {
+  cfg.didoxBelgi = cfg.didoxBelgi || {};
+  cfg.didoxNo = (cfg.didoxNo || 0) + 1;
+  const id = 'b' + cfg.didoxNo;
+  cfg.didoxBelgi[id] = { fid: h.fid, fnom: h.fnom || '', tur: h.tur || '', raqam: h.raqam || '', kim: h.kim || '', summa: h.summa || '', sana: h.sana || '', havola: h.havola || '' };
+  const k = Object.keys(cfg.didoxBelgi);
+  if (k.length > 400) for (const x of k.slice(0, k.length - 400)) delete cfg.didoxBelgi[x];
+  saqla();
+  return id;
+}
+// Tugma yoki raqam bo'yicha hujjatni topadi
+function hujjatOl(x) {
+  const t = String(x);
+  if (/^b\d+$/.test(t)) return (cfg.didoxBelgi || {})[t] || null;
+  const n = Number(t); return n > 0 ? ((cfg.didoxImzoRo || [])[n - 1] || null) : null;
+}
 // Hujjat sahifasining rasmini oladi (oyna ko'rinmasa ham)
 async function didoxSurat(w) {
   try {
@@ -576,10 +592,9 @@ async function didoxSurat(w) {
   } catch (_) { return null; }
 }
 // Botga hujjatni rasmi bilan ko'rsatadi va «Qabul / Rad» tugmalarini beradi
-async function didoxKorsat(n) {
-  const ro = cfg.didoxImzoRo || [];
-  const h = ro[n - 1];
-  if (!h) return botYubor('Bunday raqam yo\'q. Avval ✍️ Imzo tugmasini bosing.');
+async function didoxKorsat(bel) {
+  const h = hujjatOl(bel);
+  if (!h) return botYubor('Hujjat topilmadi. ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.');
   const f = firma(h.fid);
   if (!f || !h.havola) return botYubor('Hujjat havolasi yo\'q');
   const w = firmaOynasi(f, false);
@@ -591,10 +606,10 @@ async function didoxKorsat(n) {
     r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 60e3, 'hujjat javob bermadi'));
   } catch (e) { log('Didox hujjati o\'qilmadi — ' + (e && e.message || e)); }
   const tv = (r.tovarlar || []).slice(0, 12).map((t, i) => (i + 1) + ') ' + t.nom + ' · ' + t.miqdor + ' ' + t.birlik + ' × ' + t.narx + ' = ' + (t.jami || t.summa));
-  const matn = '📄 ' + n + '. ' + (h.fnom || '') + '\n' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.raqam || '') + ' · ' + (h.sana || '') +
+  const matn = '📄 ' + (h.fnom || '') + '\n' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.raqam || '') + ' · ' + (h.sana || '') +
     '\nKimdan: ' + (r.yetkazib || h.kim || '') + (r.stir ? ' (STIR ' + r.stir + ')' : '') + '\nSumma: ' + (h.summa || '') +
     (tv.length ? '\n\n' + tv.join('\n') : '');
-  const tug = { inline_keyboard: [[{ text: '✅ Qabul qilish', callback_data: 'q:' + n }, { text: '⛔ Rad etish', callback_data: 'r:' + n }]] };
+  const tug = { inline_keyboard: [[{ text: '✅ Qabul qilish', callback_data: 'q:' + bel }, { text: '⛔ Rad etish', callback_data: 'r:' + bel }]] };
   if (png) { const ok = await botRasm(png, matn, tug); if (ok) return true; }
   return botTugmali(matn, tug);
 }
@@ -605,20 +620,18 @@ async function didoxImzoTugma() {
   if (!ro.length) return botYubor('✍️ Imzo kutayotgan hujjat yo\'q.');
   await botYubor('✍️ Imzo kutmoqda — ' + ro.length + ' ta. Quyidagilardan birini tanlang:');
   for (let i = 0; i < Math.min(ro.length, 10); i++) {
-    const h = ro[i], n = i + 1;
-    const matn = n + '. ' + h.fnom + '\n' + String(h.tur).replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + '\n' + (h.summa ? h.summa + ' so\'m · ' : '') + (h.raqam || '');
-    await botTugmali(matn, { inline_keyboard: [[{ text: '👁 Ko\'rish', callback_data: 'k:' + n }, { text: '✅ Qabul', callback_data: 'q:' + n }, { text: '⛔ Rad', callback_data: 'r:' + n }]] });
+    const h = ro[i], bel = imzoBelgi(h);
+    const matn = (i + 1) + '. ' + h.fnom + '\n' + String(h.tur).replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + '\n' + (h.summa ? h.summa + ' so\'m · ' : '') + (h.raqam || '');
+    await botTugmali(matn, { inline_keyboard: [[{ text: '👁 Ko\'rish', callback_data: 'k:' + bel }, { text: '✅ Qabul', callback_data: 'q:' + bel }, { text: '⛔ Rad', callback_data: 'r:' + bel }]] });
   }
   if (ro.length > 10) await botYubor('… yana ' + (ro.length - 10) + ' ta bor. Raqami bo\'yicha: /kor 12, /imzo 12, /rad 12 sabab');
   return true;
 }
 async function didoxImzola(raqamlar) {
-  const ro = cfg.didoxImzoRo || [];
-  if (!ro.length) return 'Avval ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.';
   const nat = [];
   for (const n of raqamlar.slice(0, 15)) {
-    const h = ro[n - 1];
-    if (!h) { nat.push(n + ': ro\'yxatda yo\'q'); continue; }
+    const h = hujjatOl(n);
+    if (!h) { nat.push(n + ': hujjat topilmadi — ✍️ Imzo tugmasini bosing'); continue; }
     const f = firma(h.fid);
     if (!f) { nat.push(n + ': firma topilmadi'); continue; }
     if (!h.havola || !/didox\.uz\/documents\//.test(h.havola)) { nat.push(n + ': havola yo\'q'); continue; }
@@ -1026,11 +1039,16 @@ async function didoxXabar(f, hujjatlar, w) {
   let fayl = '', tv = [];
   if (w) { tv = await didoxTovarlar(f, w, yangi); fayl = didoxCsv(f, tv); if (fayl) log((f.nom || f.id) + ': ' + tv.length + ' ta tovar jadvalga yozildi — ' + fayl); }
   await buxUrin(f, hujjatlar, tv);
-  const q = yangi.slice(0, 25).map((h) => '• ' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.summa ? ' · ' + h.summa : '') + (h.raqam ? ' · ' + h.raqam : ''));
-  let matn = '📥 Didox — yangi hujjatlar\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta\n' + q.join('\n') + (yangi.length > 25 ? '\n… va yana ' + (yangi.length - 25) + ' ta' : '');
-  if (fayl) matn += '\n\n📄 Tovarlar jadvali: ' + fayl;
-  if (await botYubor(matn)) log('📨 Didox xabari botga yuborildi');
-  else log('Didox xabari yuborilmadi: bot tokeni yoki chat yo\'q («🤖 Bot» tugmasi)');
+  // Har bir yangi hujjat alohida xabar bo'lib keladi — ostida «Ko'rish / Qabul / Rad» tugmalari bilan
+  const bosh = '📥 Didox — yangi hujjat\n' + (f.nom || f.id) + ' — ' + yangi.length + ' ta' + (fayl ? '\n📄 Tovarlar jadvali: ' + fayl : '');
+  if (!(await botYubor(bosh))) { log('Didox xabari yuborilmadi: bot tokeni yoki chat yo\'q («🤖 Bot» tugmasi)'); return; }
+  log('📨 Didox xabari botga yuborildi');
+  for (const h of yangi.slice(0, 10)) {
+    const bel = imzoBelgi({ fid: f.id, fnom: f.nom || f.id, tur: h.tur, raqam: h.raqam, kim: h.kim, summa: h.summa, sana: h.sana, havola: h.havola });
+    const matn = String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + '\n' + (h.kim || '') + '\n' + (h.summa ? h.summa + ' so\'m' : '') + (h.raqam ? ' · ' + h.raqam : '') + (h.sana ? ' · ' + h.sana : '');
+    await botTugmali(matn, { inline_keyboard: [[{ text: '👁 Ko\'rish', callback_data: 'k:' + bel }, { text: '✅ Qabul', callback_data: 'q:' + bel }, { text: '⛔ Rad', callback_data: 'r:' + bel }]] });
+  }
+  if (yangi.length > 10) await botYubor('… yana ' + (yangi.length - 10) + ' ta yangi hujjat bor — ✍️ Imzo tugmasidan ko\'ring');
 }
 async function hammasi() {
   if (ishlayapti) return;
@@ -1466,11 +1484,12 @@ async function botTugmaBosildi(cb) {
   const dat = String(cb.data || ''); const chat = cb.message && cb.message.chat ? cb.message.chat.id : 0;
   if (cfg.botChat && String(chat) !== String(cfg.botChat)) return;
   const javob = async (x) => { try { await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/answerCallbackQuery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callback_query_id: cb.id, text: x || '' }) }), 20e3, 'javob yo\'q'); } catch (_) { /* */ } };
-  const n = Number((dat.match(/\d+/) || [])[0] || 0);
+  const n = (dat.split(':')[1] || '').trim();
   log('🤖 Bot tugmasi: ' + dat);
   if (/^k:/.test(dat)) { await javob('Ochilmoqda…'); await didoxKorsat(n); return; }
-  if (/^q:/.test(dat)) { await javob(); return botTugmali('✅ ' + n + '-hujjat imzolansinmi? Imzolangach ortga qaytarib bo\'lmaydi.', { inline_keyboard: [[{ text: '✅ Ha, imzola', callback_data: 'Q:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
-  if (/^r:/.test(dat)) { await javob(); return botTugmali('⛔ ' + n + '-hujjat rad etilsinmi? (sabab: «Hujjat qabul qilinmadi»)\nBoshqa sabab yozmoqchi bo\'lsangiz: /rad ' + n + ' sabab', { inline_keyboard: [[{ text: '⛔ Ha, rad et', callback_data: 'R:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
+  const atama = (x) => { const h = hujjatOl(x); return h ? ((h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.kim || '') + (h.raqam ? ' · ' + h.raqam : '')) : String(x); };
+  if (/^q:/.test(dat)) { await javob(); return botTugmali('✅ Shu hujjat imzolansinmi?\n' + atama(n) + '\nImzolangach ortga qaytarib bo\'lmaydi.', { inline_keyboard: [[{ text: '✅ Ha, imzola', callback_data: 'Q:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
+  if (/^r:/.test(dat)) { await javob(); return botTugmali('⛔ Shu hujjat rad etilsinmi?\n' + atama(n) + '\nSabab: «Hujjat qabul qilinmadi». Boshqa sabab kerak bo\'lsa: ✍️ Imzo → /rad raqam sabab', { inline_keyboard: [[{ text: '⛔ Ha, rad et', callback_data: 'R:' + n }, { text: '✖️ Yo\'q', callback_data: 'x:0' }]] }); }
   if (/^Q:/.test(dat)) { await javob('Imzolanmoqda…'); return botYubor(await didoxImzola([n])); }
   if (/^R:/.test(dat)) { await javob('Rad etilmoqda…'); return botYubor(await didoxRad([n], '')); }
   await javob('Bekor qilindi');
