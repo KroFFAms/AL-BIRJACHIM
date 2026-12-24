@@ -105,7 +105,7 @@ async function __kalitTanla(nom, inn) {
     const b = [...document.querySelectorAll('nz-select,.ant-select')].filter((n) => vis(n) && !a.includes(n));
     return a.concat(b);
   };
-  const ochilganmi = () => [...document.querySelectorAll('.ant-select-item-option')].some((o) => /сертификата:|ИНН|ПИНФЛ/i.test(o.textContent));
+  const ochilganmi = () => [...document.querySelectorAll('.ant-select-item-option')].some((o) => /сертификат|ИНН|ПИНФЛ|СТИР|ЖШШИР|STIR|JSHSHIR/i.test(o.textContent));
   let ns = null, vp = null;
   for (let i = 0; i < 25 && !ns; i++) { // sahifa sekin ochilsa ham ~60 soniya kutamiz
     for (const n of royxatlar().slice(0, 4)) {
@@ -127,20 +127,30 @@ async function __kalitTanla(nom, inn) {
   inn = String(inn || '').replace(/\D/g, '');
   if (!q.length && !inn) return 'NOM_YOQ';
   const K = new Map();
+  const bugun = +(new Date().getFullYear() + String(new Date().getMonth() + 1).padStart(2, '0') + String(new Date().getDate()).padStart(2, '0'));
+  // Kalit yozuvi ikki xil bo'lishi mumkin: eski («№ сертификата: ABC … Организация: … Тип: …») va yangi id.uzex.uz
+  // ko'rinishi («1. F.I.SH. Юридик шахс СТИР 123456789 · ЖШШИР … Сертификат № 12AB34 · 01.01.2026 – 01.01.2028»).
   const yig = () => {
     for (const o of document.querySelectorAll('.ant-select-item-option')) {
-      const t = o.textContent.replace(/\s+/g, ' ').trim();
-      // sertifikat raqami yozilmagan bo'lsa ham kalitni yo'qotmaymiz — matnning o'zi belgi bo'ladi
-      let ser = (t.match(/сертификата:\s*([0-9A-Fa-f]+)/) || [])[1];
-      if (!ser) { if (!/ИНН|ПИНФЛ/i.test(t) || t.length < 10) continue; ser = 'T' + t.slice(0, 60); }
+      const t = o.textContent.replace(/\s+/g, ' ').trim(); if (t.length < 12) continue;
+      let ser = (t.match(/сертификата:\s*([0-9A-Fa-f]+)/i) || t.match(/№\s*([0-9A-Za-z-]{3,})/) || [])[1];
+      if (!ser) { if (!/ИНН|ПИНФЛ|СТИР|ЖШШИР/i.test(t)) continue; ser = 'T' + t.slice(0, 60); }
       if (K.has(ser)) continue;
-      const org = norm((t.match(/Организация:(.*?)Тип:/) || [])[1] || '');
-      const ism = norm(t.replace(/^(?:Срок ЭЦП ключа истек\s*)?\d+\s*/, '').split(/ИНН:|ПИНФЛ:/)[0]);
-      const tug = t.match(/-\s*(\d{2})\.(\d{2})\.(\d{4})/); const sana = tug ? +(tug[3] + tug[2] + tug[1]) : 0;
-      const yakka = !org || /ЯККА|ТАДБИРКОР/.test(org);
-      const rq = t.replace(/сертификата:\s*[0-9A-Fa-f]+/, '').match(/\d{9,14}/g) || [];
-      K.set(ser, { ser, rq, eskirgan: /истек/i.test(t), yur: /Юридическое/i.test(t), yakka, sana, top: vp ? vp.scrollTop : 0,
-        sOrg: yakka ? 0 : q.filter((x) => org.includes(x)).length, sIsm: q.filter((x) => ism.includes(x)).length, qisqa: (yakka ? ism : org).slice(0, 50) });
+      const kunlar = t.match(/\d{2}\.\d{2}\.\d{4}/g) || [];
+      const ox = kunlar[kunlar.length - 1] || '';
+      const sana = ox ? +(ox.slice(6) + ox.slice(3, 5) + ox.slice(0, 2)) : 0;
+      const eskirgan = /истек|тугаган|expired|muddati tugagan/i.test(t) || (!!sana && sana < bugun);
+      // raqamlar: STIR (9) yoki PINFL (14) — sertifikat raqami va sanalar olib tashlanadi
+      const raq = t.replace(/сертификата:\s*[0-9A-Fa-f]+/i, ' ').replace(/№\s*[0-9A-Za-z-]+/g, ' ').replace(/\d{2}\.\d{2}\.\d{4}/g, ' ');
+      const rq = raq.match(/\d{14}|\d{9}/g) || [];
+      const yur = /Юридическое|Юридик/i.test(t) || rq.some((x) => x.length === 9);
+      const eskiOrg = norm((t.match(/Организация:(.*?)Тип:/) || [])[1] || '');
+      const ism = norm(t.replace(/^\d+[.)]\s*/, '').split(/Жисмоний|Юридик|Физическое|Юридическое|ИНН:?|ПИНФЛ:?|СТИР|ЖШШИР/i)[0]);
+      const toliq = norm(t.replace(/\d/g, ' '));
+      K.set(ser, { ser, rq, eskirgan, yur, yakka: !yur, sana, top: vp ? vp.scrollTop : 0,
+        sOrg: q.filter((x) => (eskiOrg || toliq).includes(x)).length,
+        sIsm: q.filter((x) => ism.includes(x)).length,
+        qisqa: t.replace(/^\d+[.)]\s*/, '').slice(0, 50) });
     }
   };
   // Ro'yxat E-IMZO'dan asta-sekin to'ladi: soni o'zgarmay qolguncha (yoki kerakli kalit chiqquncha) qayta-qayta oxirigacha o'qiladi
@@ -155,13 +165,13 @@ async function __kalitTanla(nom, inn) {
     for (let i = 0; i < 20 && !vp; i++) { await sl(300); vp = document.querySelector('.cdk-virtual-scroll-viewport'); }
     for (let u = 0, oldin = -1; u < 10; u++) { await oqi(); if (K.size && K.size === oldin) break; oldin = K.size; await sl(K.size ? 1200 : 2500); }
   }
-  const yaroqli = [...K.values()].filter((k) => !k.eskirgan && k.yur);
+  const yaroqli = [...K.values()].filter((k) => !k.eskirgan);
   const teng = (L, m) => L.length > 1 && L[0][m] === L[1][m] && L[0].qisqa !== L[1].qisqa;
   // INN (yoki PINFL) saqlangan bo'lsa — kalit shu raqam bo'yicha olinadi (nom yozilishiga bog'liq emas); bir nechta bo'lsa — yuridik va eng yangisi
   let nomz = inn ? [...K.values()].filter((k) => !k.eskirgan && k.rq.includes(inn)).sort((a, b) => (b.yur - a.yur) || b.sana - a.sana) : [], m = 'inn';
   if (inn && !nomz.length) return 'INN_MOS_YOQ: ' + inn + ' raqamli amaldagi kalit yo\'q (' + K.size + ' ta kalit ko\'rildi)';
-  if (!nomz.length) { nomz = yaroqli.filter((k) => k.sOrg >= Math.min(2, q.length)).sort((a, b) => b.sOrg - a.sOrg || b.sana - a.sana); m = 'sOrg'; }
-  if (!nomz.length) { nomz = yaroqli.filter((k) => k.yakka && k.sIsm >= 2).sort((a, b) => b.sIsm - a.sIsm || b.sana - a.sana); m = 'sIsm'; }
+  if (!nomz.length) { nomz = yaroqli.filter((k) => k.sOrg >= Math.min(2, q.length)).sort((a, b) => b.sOrg - a.sOrg || (b.yur - a.yur) || b.sana - a.sana); m = 'sOrg'; }
+  if (!nomz.length) { nomz = yaroqli.filter((k) => k.sIsm >= 2).sort((a, b) => b.sIsm - a.sIsm || b.sana - a.sana); m = 'sIsm'; }
   if (!nomz.length) return 'MOS_YOQ (' + K.size + ' ta kalit ko\'rildi' + (K.size ? '' : ' — E-IMZO ro\'yxati bo\'sh') + ')';
   if (m !== 'inn' && teng(nomz, m)) return 'IKKI_MOS: ' + nomz.slice(0, 3).map((k) => k.qisqa).join(' | ');
   const b = nomz[0]; let el = null;
