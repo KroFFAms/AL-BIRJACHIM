@@ -579,17 +579,27 @@ function hujjatOl(x) {
   if (/^b\d+$/.test(t)) return (cfg.didoxBelgi || {})[t] || null;
   const n = Number(t); return n > 0 ? ((cfg.didoxImzoRo || [])[n - 1] || null) : null;
 }
-// Hujjat sahifasining rasmini oladi (oyna ko'rinmasa ham)
+// Hujjatni ko'rish uchun vaqtinchalik oyna (yig'ish ketayotgan bo'lsa, asosiy oynaga xalaqit bermaydi)
+function vaqtliOyna(f) {
+  const w = new BrowserWindow({
+    width: 1280, height: 1700, show: false, title: 'hujjat', autoHideMenuBar: true,
+    webPreferences: { partition: 'persist:' + f.id, backgroundThrottling: false, contextIsolation: true, sandbox: true },
+  });
+  w.webContents.setUserAgent(UA);
+  w.webContents.on('dom-ready', () => { w.webContents.executeJavaScript('window.alert=function(){};window.confirm=function(){return true};window.prompt=function(){return null};1').catch(() => {}); });
+  return w;
+}
+// Hujjat sahifasining rasmini oladi (oyna ko'rinmasa ham). capturePage ba'zan javob bermaydi — vaqt chegarasi qo'yilgan
 async function didoxSurat(w) {
   try {
-    const old = w.getBounds();
-    w.setBounds({ x: old.x, y: old.y, width: 1280, height: 1700 });
-    await sleep(1500);
-    const img = await w.webContents.capturePage();
-    try { w.setBounds(old); } catch (_) { /* */ }
-    const png = img && img.toPNG ? img.toPNG() : null;
-    return (png && png.length > 3000) ? png : null;
-  } catch (_) { return null; }
+    await sleep(800);
+    let img = await kutib(w.webContents.capturePage(), 20e3, 'rasm olinmadi');
+    if (!img) return null;
+    // Rasm kichraytiriladi va JPEG qilinadi — Telegramga tez yuboriladi
+    try { if (img.getSize && img.getSize().width > 1000) img = img.resize({ width: 1000 }); } catch (_) { /* */ }
+    const b = img.toJPEG ? img.toJPEG(72) : (img.toPNG ? img.toPNG() : null);
+    return (b && b.length > 2000) ? b : null;
+  } catch (e) { log('Hujjat rasmi olinmadi — ' + (e && e.message || e)); return null; }
 }
 // Botga hujjatni rasmi bilan ko'rsatadi va «Qabul / Rad» tugmalarini beradi
 async function didoxKorsat(bel) {
@@ -597,18 +607,23 @@ async function didoxKorsat(bel) {
   if (!h) return botYubor('Hujjat topilmadi. ✍️ Imzo tugmasini bosing — ro\'yxat yangilansin.');
   const f = firma(h.fid);
   if (!f || !h.havola) return botYubor('Hujjat havolasi yo\'q');
-  const w = firmaOynasi(f, false);
-  let r = { tovarlar: [] }, png = null;
+  await botYubor('📄 Hujjat ochilmoqda…');
+  const w = vaqtliOyna(f);
+  let r = { tovarlar: [] }, png = null, xato = '';
   try {
-    await ochish(w, h.havola);
-    await sleep(2500);
-    png = await didoxSurat(w);
-    r = JSON.parse(await kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 60e3, 'hujjat javob bermadi'));
-  } catch (e) { log('Didox hujjati o\'qilmadi — ' + (e && e.message || e)); }
+    await kutib(ochish(w, h.havola), 90e3, 'sahifa ochilmadi');
+    // rasm va tovarlar jadvali bir vaqtda o'qiladi — tezroq bo'ladi
+    const [p1, r1] = await Promise.all([
+      didoxSurat(w),
+      kutib(w.webContents.executeJavaScript(DIDOX_TOVAR_JS), 45e3, 'hujjat javob bermadi').then((x) => JSON.parse(x)).catch((e2) => { xato = String(e2 && e2.message || e2); return null; }),
+    ]);
+    png = p1; if (r1) r = r1;
+  } catch (e) { xato = String(e && e.message || e); log('Didox hujjati o\'qilmadi — ' + xato); }
+  finally { try { w.destroy(); } catch (_) { /* */ } }
   const tv = (r.tovarlar || []).slice(0, 12).map((t, i) => (i + 1) + ') ' + t.nom + ' · ' + t.miqdor + ' ' + t.birlik + ' × ' + t.narx + ' = ' + (t.jami || t.summa));
   const matn = '📄 ' + (h.fnom || '') + '\n' + String(h.tur || '').replace(/\s*\((кирув|входящ)[^)]*\)/i, '') + ' · ' + (h.raqam || '') + ' · ' + (h.sana || '') +
     '\nKimdan: ' + (r.yetkazib || h.kim || '') + (r.stir ? ' (STIR ' + r.stir + ')' : '') + '\nSumma: ' + (h.summa || '') +
-    (tv.length ? '\n\n' + tv.join('\n') : '');
+    (tv.length ? '\n\n' + tv.join('\n') : (xato ? '\n\n(ichini o\'qib bo\'lmadi: ' + xato.slice(0, 80) + ')' : ''));
   const tug = { inline_keyboard: [[{ text: '✅ Qabul qilish', callback_data: 'q:' + bel }, { text: '⛔ Rad etish', callback_data: 'r:' + bel }]] };
   if (png) { const ok = await botRasm(png, matn, tug); if (ok) return true; }
   return botTugmali(matn, tug);
@@ -1361,7 +1376,7 @@ async function botRasm(png, izoh, tugma) {
     fd.append('chat_id', String(cfg.botChat));
     fd.append('caption', String(izoh || '').slice(0, 1000));
     if (tugma) fd.append('reply_markup', JSON.stringify(tugma));
-    fd.append('photo', new Blob([png], { type: 'image/png' }), 'hujjat.png');
+    fd.append('photo', new Blob([png], { type: 'image/jpeg' }), 'hujjat.jpg');
     const r = await kutib(net.fetch('https://api.telegram.org/bot' + tk + '/sendPhoto', { method: 'POST', body: fd }), 90e3, 'Telegram javob bermadi');
     const j = await r.json(); if (!(j && j.ok)) log('🤖 Rasm yuborilmadi — ' + ((j && j.description) || 'javob yo\'q'));
     return !!(j && j.ok);
